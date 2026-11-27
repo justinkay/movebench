@@ -89,7 +89,7 @@ class BenchExecutionTest(unittest.TestCase):
     def refresh(self, *, force=False, allow=True):
         return report._refresh_final_metrics(
             {"origin": self.payload},
-            latest_run_records=run_state.search_latest_run_records_by_key(["origin"]),
+            latest_run_records=run_state.load_run_records(["origin"]),
             refresh_metrics=force, allow_metric_repair=allow,
         )
 

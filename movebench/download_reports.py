@@ -15,6 +15,7 @@ from movebench.trajectories import (
     canonicalize_split_key,
     fit_interval_step_support,
     load_trajectories_csv,
+    select_raster_download_rows,
 )
 
 
@@ -144,8 +145,6 @@ def update_request_status(
 def resolve_chip_request_hash(
     *, study, plan: LayerPlan, splits: list[str]
 ) -> tuple[str | None, int]:
-    from movebench.study import _rows_for_raster_downloads
-
     splits = [canonicalize_split_key(split) for split in splits]
     if not splits:
         return None, 0
@@ -163,7 +162,9 @@ def resolve_chip_request_hash(
         max_step_q=float(plan.step_spec.max_step_q),
         step_multiplier=float(plan.step_spec.step_multiplier),
     )
-    download_df = _rows_for_raster_downloads(df, splits=splits, plan=plan, support=support)
+    download_df = select_raster_download_rows(
+        df, splits=splits, step_spec=plan.step_spec, support=support
+    )
     point_ids = sorted({int(x) for x in download_df[POINT_ID_COL].tolist()})
     if not point_ids:
         return None, 0

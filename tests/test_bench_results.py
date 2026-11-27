@@ -28,13 +28,14 @@ class BenchResultsTest(unittest.TestCase):
         latest = {
             "shared": {
                 "status": "completed",
-                "run_id": "run-1",
                 "metrics": {
-                    "energy_score.test_temporal": 1.25,
-                    "energy_score.accuracy.test_temporal": 2.0,
-                    "energy_score.calibration.test_temporal": 0.5,
-                    "n_steps_scored.test_temporal": 10,
-                    "n_steps_excluded_out_of_support.test_temporal": 2,
+                    "test-temporal": {
+                        "energy_score": 1.25,
+                        "accuracy": 2.0,
+                        "calibration": 0.5,
+                        "n_steps_scored": 10,
+                        "n_steps_excluded_out_of_support": 2,
+                    },
                 },
             }
         }
@@ -92,7 +93,7 @@ class BenchResultsTest(unittest.TestCase):
         latest = {
             run_key: {
                 "status": "completed",
-                "metrics": {"energy_score.test_temporal": energy_score},
+                "metrics": {"test_temporal": {"energy_score": energy_score}},
             }
             for run_key, energy_score in [("main", 1.0), ("moveformer_perstudy", 2.0)]
         }
@@ -127,8 +128,7 @@ class BenchResultsTest(unittest.TestCase):
             latest_run_records={
                 "run-a": {
                     "status": "completed",
-                    "run_id": "run-a",
-                    "metrics": {"energy_score.test_temporal": 1.25},
+                    "metrics": {"test_temporal": {"energy_score": 1.25}},
                 }
             },
             expanded_experiments=expanded,
@@ -150,7 +150,7 @@ class BenchResultsTest(unittest.TestCase):
             latest_run_records={
                 "run-a": {
                     "status": "completed",
-                    "metrics": {"energy_score.test_temporal": 1.25},
+                    "metrics": {"test_temporal": {"energy_score": 1.25}},
                 }
             },
             expanded_experiments=[

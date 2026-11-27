@@ -104,82 +104,8 @@ class LayerPlan:
             out.append(ch.layer)
         return out
 
-    def to_dict(self) -> dict[str, Any]:
-        out = {
-            "rasters_hash": self.rasters_hash,
-            "layers_in_order": list(self.layers_in_order),
-            "channels": [
-                {
-                    "band_id": c.band_id,
-                    "layer": c.layer,
-                    "categorical": c.categorical,
-                    "normalize": c.normalize,
-                }
-                for c in self.channels
-            ],
-            "chip_groups": {
-                name: {
-                    "layers": list(cg["layers"]),
-                    "target_scale_m": float(cg["target_scale_m"]),
-                }
-                for name, cg in self.chip_groups.items()
-            },
-            "derived_dependencies": {
-                k: list(v) for k, v in self.derived_dependencies.items()
-            },
-        }
-        if self.step is not None:
-            out["step"] = {
-                "step_time_s": int(self.step.step_time_s),
-                "step_multiplier": float(self.step.step_multiplier),
-                "step_q": float(self.step.step_q),
-                "max_step_q": float(self.step.max_step_q),
-                "gap_q": float(self.step.gap_q),
-            }
-        return out
-
     @property
     def step_spec(self) -> FixedStepSpec:
         if self.step is None:
             raise ValueError("LayerPlan has no fixed step specification")
         return self.step
-
-    @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "LayerPlan":
-        channels = [
-            Channel(
-                band_id=cd["band_id"],
-                layer=cd["layer"],
-                categorical=bool(cd["categorical"]),
-                normalize=bool(cd["normalize"]),
-            )
-            for cd in d["channels"]
-        ]
-
-        chip_groups: dict[str, dict[str, Any]] = {}
-        for name, cgd in d.get("chip_groups", {}).items():
-            chip_groups[name] = {
-                "layers": list(cgd["layers"]),
-                "target_scale_m": float(cgd["target_scale_m"]),
-            }
-
-        return cls(
-            rasters_hash=d["rasters_hash"],
-            step=(
-                FixedStepSpec(
-                    step_time_s=int(d["step"]["step_time_s"]),
-                    step_multiplier=float(d["step"]["step_multiplier"]),
-                    step_q=float(d["step"]["step_q"]),
-                    max_step_q=float(d["step"]["max_step_q"]),
-                    gap_q=float(d["step"]["gap_q"]),
-                )
-                if d.get("step") is not None
-                else None
-            ),
-            layers_in_order=list(d["layers_in_order"]),
-            channels=channels,
-            chip_groups=chip_groups,
-            derived_dependencies={
-                k: list(v) for k, v in d.get("derived_dependencies", {}).items()
-            },
-        )

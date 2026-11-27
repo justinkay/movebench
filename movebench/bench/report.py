@@ -13,6 +13,7 @@ import movebench.paths as paths
 
 import movebench.bench.config as bench_config
 import movebench.bench.evaluation.runner as evaluation_runner
+import movebench.bench.planning as bench_planning
 import movebench.bench.results as bench_results
 import movebench.bench.run_state as bench_run_state
 
@@ -54,10 +55,6 @@ def _write_json(path: Path, payload: dict[str, object]) -> None:
     )
 
 
-def _empty_results_df() -> pd.DataFrame:
-    return bench_results.empty_results_df()
-
-
 def _ordered(values: list[str], *, preferred: list[str]) -> list[str]:
     order = {value: idx for idx, value in enumerate(preferred)}
     return sorted(
@@ -76,16 +73,6 @@ def _covariate_label(covariate_key: str) -> str:
 
 def _split_label(split_key: str) -> str:
     return str(split_key).replace("-", " ").replace("_", " ")
-
-
-def _expanded_checked_in_experiments() -> list[dict[str, object]]:
-    return bench_results.expanded_checked_in_experiments()
-
-
-def _planned_run_index(
-    expanded_experiments: list[dict[str, object]] | None = None,
-) -> dict[str, dict[str, object]]:
-    return bench_results.planned_run_index(expanded_experiments)
 
 
 def load_main_results(
@@ -159,7 +146,7 @@ def write_main_results_plots(
     import matplotlib.pyplot as plt
 
     if main_results.empty and "study_id" not in main_results.columns:
-        main_results = _empty_results_df()
+        main_results = bench_results.empty_results_df()
     report_root = Path(report_root)
     asset_dir = report_root / "assets" / "main_results"
     asset_dir.mkdir(parents=True, exist_ok=True)
@@ -252,7 +239,7 @@ def write_covariate_comparison_plots(
     import matplotlib.pyplot as plt
 
     if covariate_results.empty and "study_id" not in covariate_results.columns:
-        covariate_results = _empty_results_df()
+        covariate_results = bench_results.empty_results_df()
     report_root = Path(report_root)
     asset_dir = report_root / "assets" / "covariate_comparison"
     asset_dir.mkdir(parents=True, exist_ok=True)
@@ -388,7 +375,7 @@ def _planner_blocked_runs(
     expanded_experiments: list[dict[str, object]] | None = None,
 ) -> list[dict[str, object]]:
     expanded_experiments = (
-        _expanded_checked_in_experiments()
+        bench_planning.expanded_checked_in_experiments()
         if expanded_experiments is None
         else expanded_experiments
     )
@@ -451,7 +438,7 @@ def _refresh_final_metrics(
                 }
             )
     if refreshed or errors:
-        latest_run_records = bench_run_state.search_latest_run_records_by_key(
+        latest_run_records = bench_run_state.load_run_records(
             list(planned_runs.keys())
         )
     return latest_run_records, refreshed, errors
@@ -483,7 +470,7 @@ def _planned_run_entries(
             "covariate_set": str(planned_run["covariate_set"]),
             "seed": int(planned_run.get("seed", 0)),
             "latest_status": status,
-            "run_id": str(latest.get("run_id", "")),
+            "run_id": run_key if run_key in latest_run_records else "",
             "experiment_names": list(planned_run.get("experiment_names", [])),
             "final_metrics": final_metrics,
             "missing_final_metrics_splits": missing_splits,
@@ -737,10 +724,10 @@ def write_report(
     refresh_metrics: bool = False,
     allow_metric_repair: bool = True,
 ) -> dict[str, object]:
-    expanded_experiments = _expanded_checked_in_experiments()
-    planned_runs = _planned_run_index(expanded_experiments)
+    expanded_experiments = bench_planning.expanded_checked_in_experiments()
+    planned_runs = bench_results.planned_run_index(expanded_experiments)
     planner_blocked_runs = _planner_blocked_runs(expanded_experiments)
-    latest_run_records = bench_run_state.search_latest_run_records_by_key(
+    latest_run_records = bench_run_state.load_run_records(
         list(planned_runs.keys())
     )
     latest_run_records, refreshed, refresh_errors = _refresh_final_metrics(

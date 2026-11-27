@@ -37,19 +37,11 @@ def empty_results_df() -> pd.DataFrame:
     return pd.DataFrame(columns=RESULT_COLUMNS)
 
 
-def _metric_split_key(split_key: str) -> str:
-    return str(split_key).replace("-", "_")
-
-
-def expanded_checked_in_experiments() -> list[dict[str, object]]:
-    return bench_planning.expanded_checked_in_experiments()
-
-
 def planned_run_index(
     expanded_experiments: list[dict[str, object]] | None = None,
 ) -> dict[str, dict[str, object]]:
     expanded_experiments = (
-        expanded_checked_in_experiments()
+        bench_planning.expanded_checked_in_experiments()
         if expanded_experiments is None
         else expanded_experiments
     )
@@ -134,7 +126,7 @@ def load_results(
     if not planned_runs:
         return empty_results_df()
     if latest_run_records is None:
-        latest_run_records = bench_run_state.search_latest_run_records_by_key(
+        latest_run_records = bench_run_state.load_run_records(
             list(planned_runs)
         )
 
@@ -152,22 +144,22 @@ def load_results(
         )
         for split_key in planned_run.get("evaluation_split_keys", []):
             split_key = str(split_key)
-            metric_split = _metric_split_key(split_key)
-            energy_score = metrics.get(f"energy_score.{metric_split}")
+            split_summary = metrics.get(split_key, {})
+            energy_score = split_summary.get("energy_score")
             if energy_score is None:
                 continue
-            accuracy = metrics.get(f"energy_score.accuracy.{metric_split}")
-            calibration = metrics.get(f"energy_score.calibration.{metric_split}")
-            n_steps_scored = metrics.get(f"n_steps_scored.{metric_split}")
-            n_steps_excluded = metrics.get(
-                f"n_steps_excluded_out_of_support.{metric_split}"
+            accuracy = split_summary.get("accuracy")
+            calibration = split_summary.get("calibration")
+            n_steps_scored = split_summary.get("n_steps_scored")
+            n_steps_excluded = split_summary.get(
+                "n_steps_excluded_out_of_support"
             )
             rows.append(
                 {
                     "experiment_name": matched_experiments[0],
                     "experiment_names": experiment_names,
                     "run_key": run_key,
-                    "run_id": str(latest.get("run_id", "")),
+                    "run_id": run_key,
                     "run_status": "completed",
                     "run_dir": str(bench_run_state.run_dir(run_key)),
                     "study_id": str(planned_run["study_id"]),

@@ -4,7 +4,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from movebench import Study
 from movebench.bench.config import resolve_timescale
 from movebench.datasets.deepssf_wds_cache import (
     build_deepssf_wds_cache,
@@ -15,13 +14,17 @@ from movebench.datasets.deepssf_wds_cache import (
 from movebench.features.points import load_point_store_manifest, point_store_train_stats_path
 from movebench.layers import REGISTRY
 from movebench.layers.config import load_layers_config
-from movebench.study import normalize_split_keys, resolve_study_selection, selection_tokens
+from movebench.study import (
+    Study,
+    normalize_split_keys,
+    resolve_study_selection,
+    selection_tokens,
+)
 
 
 @dataclass(frozen=True)
 class PackJob:
-    study_id: str
-    study: Any
+    study: Study
     timescale_key: str
     timescale: dict[str, object]
     split_keys: tuple[str, ...]
@@ -136,7 +139,6 @@ def resolve_pack_jobs(
             if pending_splits:
                 jobs.append(
                     PackJob(
-                        study_id=str(study_id),
                         study=study,
                         timescale_key=str(timescale_key),
                         timescale=timescale,
@@ -159,7 +161,7 @@ def _require_pack_inputs(job: PackJob) -> None:
         )
         if not Path(stats_path).exists():
             raise FileNotFoundError(
-                f"Missing train normalization stats for study={job.study_id} timescale={job.timescale_key}: {stats_path}"
+                f"Missing train normalization stats for study={job.study.study_id} timescale={job.timescale_key}: {stats_path}"
             )
 
 
@@ -256,7 +258,7 @@ def run_local_pack(
     print(f"[pack] Processing {len(jobs)} study/timescale jobs locally.")
     for job in jobs:
         print(
-            f"[pack] study={job.study_id} timescale={job.timescale_key} "
+            f"[pack] study={job.study.study_id} timescale={job.timescale_key} "
             f"splits={','.join(job.split_keys)}"
         )
         execute_pack_job(job)

@@ -589,7 +589,7 @@ def _status_context(
                 continue
             seen_planned_keys.add(run_key)
             planned_keys.append(run_key)
-    latest_runs = bench_run_state.search_latest_run_records_by_key(planned_keys)
+    latest_runs = bench_run_state.load_run_records(planned_keys)
     completed_runs = [
         run_key
         for run_key, run in latest_runs.items()

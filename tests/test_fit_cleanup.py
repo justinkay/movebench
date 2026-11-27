@@ -237,7 +237,7 @@ class FitCleanupTest(unittest.TestCase):
         directory = self.results(payload)
         record = run_state._load_run_record("trainer")
         self.assertEqual(record["status"], "failed")
-        self.assertEqual(record["tags"]["failure_reason"], "missing checkpoint_best.pt")
+        self.assertEqual(record["failure_reason"], "missing checkpoint_best.pt")
         with (
             patch.object(planning, "load_experiment", return_value={"name": "retry"}),
             patch.object(planning, "expand_experiment", return_value=[payload]),

@@ -4,21 +4,17 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-import pandas as pd
-
 from movebench import paths
 from movebench.features.config import SamplerConfig, load_sampler_config
 from movebench.layers import REGISTRY
 from movebench.layers.config import load_layers_config
 from movebench.layers.plan import LayerPlan
 from movebench.trajectories import (
-    POINT_ID_COL,
     SET_COL,
     canonicalize_split_key,
-    IntervalStepSupport,
     fit_interval_step_support,
     load_trajectories_csv,
-    select_step_starts_with_support,
+    select_raster_download_rows,
 )
 
 MINI_STUDIES: tuple[str, ...] = (
@@ -98,29 +94,6 @@ def _load_sampler(sampler_config: str | Path | SamplerConfig) -> SamplerConfig:
     if isinstance(sampler_config, SamplerConfig):
         return sampler_config
     return load_sampler_config(sampler_config)
-
-
-def _rows_for_raster_downloads(
-    df: pd.DataFrame,
-    *,
-    splits: list[str],
-    plan: LayerPlan,
-    support: IntervalStepSupport,
-) -> pd.DataFrame:
-    splits = [canonicalize_split_key(split) for split in splits]
-    sub = df[df[SET_COL].isin(splits)].copy()
-    if len(sub) == 0:
-        return sub
-    starts = select_step_starts_with_support(
-        sub,
-        step_time_s=int(plan.step_spec.step_time_s),
-        gap_q=float(plan.step_spec.gap_q),
-        support=support,
-    )
-    if len(starts) == 0:
-        return sub.iloc[0:0].copy()
-    wanted = set(starts["point_id_start"].astype(int).tolist())
-    return sub[sub[POINT_ID_COL].astype(int).isin(wanted)].copy()
 
 
 def normalize_split_keys(split_keys: list[object]) -> list[str]:
@@ -339,10 +312,10 @@ class Study:
                 splits = sorted(df[SET_COL].dropna().unique().tolist())
         else:
             splits = [canonicalize_split_key(split) for split in splits]
-        download_df = _rows_for_raster_downloads(
+        download_df = select_raster_download_rows(
             df,
             splits=splits,
-            plan=plan,
+            step_spec=plan.step_spec,
             support=support,
         )
 

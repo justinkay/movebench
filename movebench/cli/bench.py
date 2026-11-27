@@ -51,7 +51,7 @@ def _command_plan(args: argparse.Namespace) -> int:
     runs = bench_planning.expand_experiment(experiment, studies_override=args.studies)
     planned_runs = int(len(runs) + len(experiment["blocked"]))
     existing_runs = len(
-        bench_run_state.search_latest_run_records_by_key(
+        bench_run_state.load_run_records(
             [str(run["run_key"]) for run in runs]
         )
     )

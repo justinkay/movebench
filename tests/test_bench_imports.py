@@ -5,6 +5,24 @@ from pathlib import Path
 
 
 class BenchmarkImportsTest(unittest.TestCase):
+    def test_study_and_download_reporting_import_without_earth_engine(self):
+        modules = ["movebench.study", "movebench.download_reports"]
+        for order in (modules, list(reversed(modules))):
+            with self.subTest(first=order[0]):
+                code = (
+                    "import importlib, sys\n"
+                    "sys.modules['ee'] = None\n"
+                    f"for name in {order!r}:\n"
+                    "    importlib.import_module(name)\n"
+                    "assert 'movebench.layers.download' not in sys.modules\n"
+                )
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", code],
+                    cwd=Path(__file__).resolve().parents[1],
+                    capture_output=True, text=True, timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_method_modules_do_not_import_execution(self):
         self._check_imports(
             ["movebench.models.baselines", "movebench.models.ssf",

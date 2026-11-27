@@ -57,7 +57,7 @@ def run(args: argparse.Namespace) -> int:
                 array_concurrency=int(args.max_concurrent_jobs),
                 log_path=Path(args.log_dir) / "pack.%A_%a.log",
                 tasks=tuple(
-                    {"worker_args": _worker_args_for_job(args, job.study_id, job.timescale_key)}
+                    {"worker_args": _worker_args_for_job(args, job.study.study_id, job.timescale_key)}
                     for job in jobs
                 ),
                 manifest_dir=Path(args.log_dir) / "manifests",

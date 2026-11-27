@@ -6,6 +6,7 @@ import re
 
 import movebench.bench.config as bench_config
 import movebench.bench.planning as bench_planning
+import movebench.bench.results as bench_results
 import movebench.bench.run_state as bench_run_state
 from movebench.download_reports import load_chip_request_status_for_extract
 from movebench.study import Study
@@ -101,19 +102,18 @@ def _classify_latest_status(
     latest_record: dict[str, object] | None,
 ) -> tuple[str, str | None]:
     if latest_record is None:
-        return "not_started", "no latest run record"
+        return "not_started", "no run record"
     status = str(dict(latest_record).get("status", "")).strip().lower()
     if status in KNOWN_RUN_STATUSES:
         return status, None
     if not status:
-        return "status_unknown", "missing status tag"
-    return "status_unknown", f"unrecognized status tag: {status}"
+        return "status_unknown", "missing status"
+    return "status_unknown", f"unrecognized status: {status}"
 
 
 def _failed_reason(latest_record: dict[str, object] | None) -> str:
-    tags = dict(dict(latest_record or {}).get("tags", {}) or {})
-    reason = str(tags.get("failure_reason", "")).strip()
-    return reason or "missing failure_reason tag"
+    reason = str(dict(latest_record or {}).get("failure_reason") or "").strip()
+    return reason or "missing failure_reason"
 
 
 def _summarize_failure_reason(reason: str) -> str:
@@ -123,7 +123,7 @@ def _summarize_failure_reason(reason: str) -> str:
     if reason.startswith("CUDA unknown error"):
         return "CUDA environment/setup error"
     if "database is locked" in reason:
-        return "MLflow database locked"
+        return "database locked"
     match = re.match(r"No segments found for split='([^']+)'", reason)
     if match:
         return f"No segments found (split={match.group(1)})"
@@ -218,27 +218,6 @@ def _download_status_summary(
             }
         ][:TOP_BLOCKER_LIMIT],
     }
-
-
-def _planned_run_index(
-    expanded_experiments: list[dict[str, object]],
-) -> dict[str, dict[str, object]]:
-    planned: dict[str, dict[str, object]] = {}
-    for expanded in expanded_experiments:
-        experiment = dict(expanded.get("experiment", {}))
-        experiment_name = str(experiment.get("name", ""))
-        for run in expanded.get("runs", []):
-            run_payload = dict(run)
-            run_key = str(run_payload["run_key"])
-            if run_key not in planned:
-                planned[run_key] = {
-                    **run_payload,
-                    "experiment_names": [experiment_name],
-                }
-                continue
-            if experiment_name not in planned[run_key]["experiment_names"]:
-                planned[run_key]["experiment_names"].append(experiment_name)
-    return planned
 
 
 def _blocked_run_entries(
@@ -522,14 +501,6 @@ def _render_rollup(items: list[dict[str, object]]) -> str:
     )
 
 
-def _render_method_rollup(items: list[dict[str, object]]) -> str:
-    if not items:
-        return "none"
-    return ", ".join(
-        f"{item['reason']} {_format_count(int(item['count']))}" for item in items
-    )
-
-
 def _render_reasons(reasons: list[object]) -> str:
     if not reasons:
         return "unknown"
@@ -673,13 +644,13 @@ def render_summary_text(summary: dict[str, object]) -> str:
             "Active problems",
             (
                 f"  failed runs: {_format_count(overall['failed_runs'])} = "
-                + _render_method_rollup(
+                + _render_rollup(
                     list(blockers["failed_runs_by_method"])[:TOP_BLOCKER_LIMIT]
                 )
             ),
             (
                 f"  running runs: {_format_count(overall['running_runs'])} = "
-                + _render_method_rollup(
+                + _render_rollup(
                     list(blockers["running_runs_by_method"])[:TOP_BLOCKER_LIMIT]
                 )
             ),
@@ -798,9 +769,9 @@ def build_current_summary_payload(
             status_snapshot,
             selected_studies,
         )
-    planned_runs = _planned_run_index(expanded_experiments)
+    planned_runs = bench_results.planned_run_index(expanded_experiments)
     blocked_runs = _blocked_run_entries(expanded_experiments)
-    latest_run_records = bench_run_state.search_latest_run_records_by_key(
+    latest_run_records = bench_run_state.load_run_records(
         list(planned_runs.keys())
     )
     download_entries: list[dict[str, object]] = []

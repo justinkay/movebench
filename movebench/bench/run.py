@@ -146,15 +146,16 @@ def _write_blocked_run(
     return summary
 
 
-def _execute_run(
+def execute_run_payload(
     run_payload: dict[str, object],
     *,
     resume: bool = True,
 ) -> dict[str, object]:
+    """Execute a run, replacing artifacts according to resume and reuse rules.
+
+    Note this deletes existing artifacts! It should only be called when you *really* want to execute the run
     """
-    Note this deletes existing artifacts! It should only be called when you *really* want to execute the run;
-    that's why it is a private method.
-    """
+    run_payload = dict(run_payload)
     run_dir = bench_run_state.run_dir(str(run_payload["run_key"]))
     run_dir.mkdir(parents=True, exist_ok=True)
     canonical_payload = bench_planning._canonical_run_payload(run_payload)
@@ -289,14 +290,6 @@ def _execute_run(
             )
 
 
-def execute_run_payload(
-    run_payload: dict[str, object],
-    *,
-    resume: bool = True,
-) -> dict[str, object]:
-    return _execute_run(dict(run_payload), resume=resume)
-
-
 def resolve_pending_runs(
     experiment_module: str,
     *,
@@ -314,8 +307,8 @@ def resolve_pending_runs(
     planned_runs = bench_planning.expand_experiment(experiment, studies_override=studies_override)
     planner_blocked_runs = [dict(run) for run in experiment.get("blocked", [])]
 
-    print("Loading latest runs")
-    latest_runs = bench_run_state.search_latest_run_records_by_key(
+    print("Loading run records")
+    latest_runs = bench_run_state.load_run_records(
         [str(run["run_key"]) for run in planned_runs]
     )
 
@@ -333,7 +326,7 @@ def resolve_pending_runs(
             if latest_status == "running":
                 skipped_runs += 1
                 continue
-            failure_reason = str(dict(latest_run.get("tags", {})).get("failure_reason", ""))
+            failure_reason = str(latest_run.get("failure_reason") or "")
             if failure_reason == "stale interrupted run":
                 bench_run_state.remove_active_run(bench_run_state.run_dir(run_key))
         pending_runs.append(dict(run_payload))

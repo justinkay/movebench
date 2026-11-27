@@ -498,6 +498,30 @@ def select_step_starts_with_support(
     )
 
 
+def select_raster_download_rows(
+    df: pd.DataFrame,
+    *,
+    splits: list[str],
+    step_spec,
+    support: IntervalStepSupport,
+) -> pd.DataFrame:
+    """Select raster-download step starts in input row order."""
+    splits = [canonicalize_split_key(split) for split in splits]
+    sub = df[df[SET_COL].isin(splits)].copy()
+    if len(sub) == 0:
+        return sub
+    starts = select_step_starts_with_support(
+        sub,
+        step_time_s=int(step_spec.step_time_s),
+        gap_q=float(step_spec.gap_q),
+        support=support,
+    )
+    if len(starts) == 0:
+        return sub.iloc[0:0].copy()
+    wanted = set(starts["point_id_start"].astype(int).tolist())
+    return sub[sub[POINT_ID_COL].astype(int).isin(wanted)].copy()
+
+
 def fit_train_step_support(
     trajectories_df,
     *,

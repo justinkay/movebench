@@ -215,12 +215,11 @@ def active_run_is_live(run_dir: str | Path) -> bool:
     return _pid_is_live(pid)
 
 
-def _metric_split_key(split_key: str) -> str:
-    return str(split_key).replace("-", "_")
-
-
-def _flatten_final_metrics(run_dir: Path, split_keys: list[str]) -> dict[str, float]:
-    metrics: dict[str, float] = {}
+def _load_final_metrics(
+    run_dir: Path, split_keys: list[str]
+) -> dict[str, dict[str, object]]:
+    """Read split summaries without coercing metric values."""
+    metrics: dict[str, dict[str, object]] = {}
     for split_key in split_keys:
         path = run_dir / "final_metrics" / str(split_key) / "summary.json"
         if not path.exists():
@@ -229,20 +228,7 @@ def _flatten_final_metrics(run_dir: Path, split_keys: list[str]) -> dict[str, fl
             summary = _load_json(path)
         except Exception:
             continue
-        metric_split = _metric_split_key(str(split_key))
-        energy_score = summary.get("energy_score")
-        if energy_score is not None:
-            metrics[f"energy_score.{metric_split}"] = float(energy_score)
-            metrics[f"energy_score.accuracy.{metric_split}"] = float(summary["accuracy"])
-            metrics[f"energy_score.calibration.{metric_split}"] = float(
-                summary["calibration"]
-            )
-        if "n_steps_scored" in summary:
-            metrics[f"n_steps_scored.{metric_split}"] = float(summary["n_steps_scored"])
-        if "n_steps_excluded_out_of_support" in summary:
-            metrics[f"n_steps_excluded_out_of_support.{metric_split}"] = float(
-                summary["n_steps_excluded_out_of_support"]
-            )
+        metrics[str(split_key)] = summary
     return metrics
 
 
@@ -293,10 +279,9 @@ def _load_run_record(run_key: str) -> dict[str, object] | None:
         status = "failed"
 
     return {
-        "run_id": str(run_key),
         "status": status,
-        "tags": {"failure_reason": failure_reason} if failure_reason else {},
-        "metrics": _flatten_final_metrics(
+        "failure_reason": failure_reason,
+        "metrics": _load_final_metrics(
             current_run_dir,
             [
                 str(split_key)
@@ -306,9 +291,10 @@ def _load_run_record(run_key: str) -> dict[str, object] | None:
     }
 
 
-def search_latest_run_records_by_key(
+def load_run_records(
     run_keys: list[str],
 ) -> dict[str, dict[str, object]]:
+    """Load available records from the canonical directories for the run keys."""
     records: dict[str, dict[str, object]] = {}
     for run_key in [str(value) for value in run_keys]:
         record = _load_run_record(run_key)

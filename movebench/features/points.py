@@ -836,13 +836,18 @@ _W_LAYER_SLICES = None
 _W_SAMPLER_STATE = None
 
 
-def _worker_init(ctx: dict[str, Any]) -> None:
+def _worker_init(
+    study_dir: Path,
+    plan: LayerPlan,
+    layer_slices: dict[str, tuple[int, int]],
+    sampler_state: dict[str, Any],
+) -> None:
     global _W_IO, _W_PLAN, _W_LAYER_SLICES, _W_SAMPLER_STATE
     LayerIO, _Raster, _Transformer = _extraction_runtime()
-    _W_PLAN = LayerPlan.from_dict(ctx["plan_dict"])
-    _W_LAYER_SLICES = {k: tuple(v) for k, v in ctx["layer_slices"].items()}
-    _W_SAMPLER_STATE = ctx["sampler_state"]
-    _W_IO = LayerIO(study_dir=Path(ctx["study_dir"]), plan=_W_PLAN)
+    _W_PLAN = plan
+    _W_LAYER_SLICES = layer_slices
+    _W_SAMPLER_STATE = sampler_state
+    _W_IO = LayerIO(study_dir=study_dir, plan=plan)
 
 
 def _worker_run(
@@ -946,17 +951,11 @@ def _extract_env_block(
             )
         else:
             ctx = mp.get_context("spawn")
-            init_ctx = {
-                "study_dir": str(study_dir),
-                "plan_dict": plan.to_dict(),
-                "layer_slices": {k: list(v) for k, v in layer_slices.items()},
-                "sampler_state": sampler_state,
-            }
             pool = stack.enter_context(
                 ctx.Pool(
                     processes=int(n_workers),
                     initializer=_worker_init,
-                    initargs=(init_ctx,),
+                    initargs=(study_dir, plan, layer_slices, sampler_state),
                     maxtasksperchild=200,
                 )
             )

@@ -72,7 +72,7 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertEqual(main(["download", "gee"]), 2)
 
     def test_pack_options_survive_submission_and_worker_execution(self):
-        job = SimpleNamespace(study_id="study", timescale_key="12h", split_keys=("train", "test_temporal"))
+        job = SimpleNamespace(study=SimpleNamespace(study_id="study"), timescale_key="12h", split_keys=("train", "test_temporal"))
         flags = [
             "--studies", "study", "--timescales", "12h", "--splits", "train", "test_temporal",
             "--layers-config", "custom.yaml", "--samples-per-shard", "128",
