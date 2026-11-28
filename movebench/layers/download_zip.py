@@ -332,6 +332,8 @@ def _load_entries(
                     continue
                 if ".." in Path(relative_path).parts:
                     raise ValueError(f"Unsafe archive path: {info.filename!r}")
+                if relative_path.startswith("features/points/"):
+                    relative_path = relative_path.removeprefix("features/")
                 entries.append(
                     {
                         "archive_path": str(info.filename),

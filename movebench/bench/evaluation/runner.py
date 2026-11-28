@@ -14,6 +14,7 @@ import movebench.bench.config as bench_config
 import movebench.bench.run_state as bench_run_state
 from movebench.bench.evaluation import energy
 import movebench.paths as paths
+from movebench.features.points import point_store_manifest_path
 from movebench.geometry import (
     LOCAL_GEOMETRY,
     centered_grid_coordinates_m,
@@ -176,14 +177,11 @@ def _selected_splits_for_split(
 ) -> list[str] | None:
     raw_selected_splits = run_payload.get("selected_splits")
     if str(run_payload.get("deepssf_data", "wds")) != "gpu":
-        manifest_path = (
-            paths.study_dir(str(run_payload["study_id"]))
-            / "features"
-            / "points"
-            / canonicalize_split_key(str(split_key))
-            / str(run_payload["rasters_hash"])
-            / str(run_payload["sampler_hash"])
-            / "manifest.json"
+        manifest_path = point_store_manifest_path(
+            study_dir=paths.study_dir(str(run_payload["study_id"])),
+            split=split_key,
+            rasters_hash=str(run_payload["rasters_hash"]),
+            sampler_hash=str(run_payload["sampler_hash"]),
         )
         if not manifest_path.exists():
             return None

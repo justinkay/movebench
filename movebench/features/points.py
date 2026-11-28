@@ -109,7 +109,6 @@ def resolve_sampler_hash(sampler: SamplerConfig | dict[str, Any]) -> str:
 def point_stores_dir(*, study_dir: Path, split: str, rasters_hash: str) -> Path:
     return (
         Path(study_dir)
-        / "features"
         / "points"
         / canonicalize_split_key(split)
         / str(rasters_hash)
