@@ -1,0 +1,349 @@
+# MoveBench v1.0.0 release proposal
+
+This proposal contains the scope, file formats, inventory exceptions, and implementation steps for the first MoveBench data release. It is intended for review and feedback.
+
+The aim is to publish the accepted dataset, let users download the parts they need, and make every user of a release use the same saved observation pairs. We will retain the information needed to reuse these files in later releases. The code that decides what to reuse, and how to save disk space across installed releases, can come later.
+
+## 1. Agreed requirements
+
+The first version must provide:
+
+- Saved observation pairs for each study and supported prediction interval, also called frozen examples. Section 2 explains exactly what is saved.
+- Downloads selected by study, prediction interval, training or test group, and environmental layer. These choices are exposed as `--studies`, `--timescales`, `--splits`, and `--layers`.
+- Explicit selection of a data release, with an installed package default. Reading already downloaded data must work without an internet connection.
+- Use of the 147 existing raster ZIPs at their existing URLs. Their contents must not be rebuilt or replaced.
+- New uncompressed ZIPs for point data, trajectories, and the shared environmental rasters. Use the existing approach for downloading selected files from a ZIP.
+- Records of which archive each published file comes from, and the settings used to prepare the release. Later software should be able to use these records with data downloaded for v1.0.0.
+
+Users who want to change the data preparation can clone the source and work with their own data directories. v1 does not need a special workflow for producing custom data inside an official release.
+
+The accepted raster images and point arrays will not be regenerated. The existing `points/` directory layout and Python package `movebench.features` stay in place.
+
+## 2. Save the observation pairs once
+
+A prediction starts from one recorded animal location and uses a later recorded location as the answer to predict. For example, a row might identify a position at 10:00 and a position at 11:00 for a one-hour prediction. Actual intervals continue to follow the existing selection rules; this work does not tighten the timing tolerance or change which movements qualify.
+
+During release preparation, run the existing selection code once and save the selected pairs. Readers then load those rows instead of choosing the pairs again from the original GPS observations. Filter the saved rows when a user asks for a particular training or test group.
+
+Keep `trajectories.csv` for the original GPS observations. Save the selected movement pairs in one steps file per available prediction interval:
+
+```text
+steps-1h.csv
+steps-12h.csv
+steps-1d.csv
+steps-7d.csv
+```
+
+Each file contains the current selector's output in its current column order:
+
+```text
+point_id_start, point_id_end, timestamp, timestamp_end,
+start_lon, start_lat, start_bearing, end_lon, end_lat,
+step_length_m, turn_angle_rad, actual_step_time_s, step_time_error_s,
+burst_id, set, individual-local-identifier
+```
+
+The observation IDs identify the original records; `set` identifies the training or test group. `burst_id` identifies a continuous track segment. Keep all rows in the order returned by the existing selector.
+
+Also save the values calculated from training observations that the readers need: the movement-distance limit, the time-gap limits used to separate tracks, and the fitted settings for generating additional possible movements. The code calls the latter a sampler. Where it draws directly from observed distances or angles, save those values in their original order too. At 1h, `Bildstein_b6a0d056_raw_merged` and `Toivonen_338388ea_raw_merged` each use a single observed training length because fitting the length distribution fails. Preserve those values in their saved sampler records.
+
+Use the existing functions in this order:
+
+1. `fit_train_step_support` calculates the limits and selects the training movements used to fit the sampler.
+2. `select_step_starts_with_support` chooses the official pairs from the requested training and test groups together, using those limits.
+3. `build_train_sampler` fits the sampler using the training movements from step 1.
+
+The training-only selection is not always the same as the training rows in the combined selection. Preserve that distinction. Save the sampler's results, then discard the temporary training table; do not substitute the combined table when fitting it.
+
+Extend the existing study `manifest.json`, the small file describing the study, with one preparation record per interval using the fields below. A fingerprint means a value calculated from a file or record so it can be compared with a later version:
+
+| Fields | What they record |
+|---|---|
+| `status`, `reason` | `available` or `unsupported`, and the recorded reason when unsupported. |
+| `examples`, `examples_sha256` | The `steps-<interval>.csv` filename and a SHA-256 fingerprint of that small file. |
+| `selected_splits`, `split_counts` | The included training/test groups and their row counts. |
+| `step_spec`, `support` | The selection settings and fitted movement-distance/time-gap limits. |
+| `sampler`, `sampler_hash` | The fitted sampler information and the existing sampler configuration identifier. |
+| `rasters_hash` | The existing raster configuration identifier used in directory names. |
+| `input_hash` | A fingerprint of the saved preparation inputs, described in section 7. |
+
+Write floating-point values without rounding away precision. Read them with pandas round-trip parsing, restore observation and segment IDs as 64-bit integers, and preserve timestamp nanoseconds. Read animal identifiers directly from the saved step CSV as text, so an identifier such as `007` stays `007` and a numeric ID such as `123` loads as text `"123"`. The saved-step reader needs only the step CSV and study manifest.
+
+Store time-gap limits as `[animal_id, nanoseconds]` pairs and the existing nullable `fallback_ns`; store `max_step_length_m` as a float. Keep the animal IDs in these pairs in the number or text form used to calculate the limits from the original observations. Save `empirical_lengths_m` and `empirical_turns_rad` only when the sampler draws directly from those observations, preserving their 64-bit values and order. Use the existing data structures; no general table-schema system is needed.
+
+The inventory is 147 studies and 567 available study/interval combinations: 129 at 1h, 146 at 12h, 147 at 1d, and 145 at 7d. Section 11 lists the other 21 combinations and their reasons. Include their original trajectories, but do not invent prediction rows or generate data to fill those gaps. Unexpected preparation failures must remain errors.
+
+## 3. Give each release its own location and saved settings
+
+Use the following public Python interface:
+
+```python
+Study("forrest2024_buffalo")
+Study("forrest2024_buffalo", release="1.0.0")
+Study("my_custom_study", release=None)
+```
+
+The first form uses the package's default data release. The last form uses the existing research-data location outside numbered releases, called unversioned data in this proposal. An explicitly requested release must never silently load a different release.
+
+```text
+<data_root>/studies/<study>/                    # release=None
+<data_root>/releases/1.0.0/
+    release.yaml
+    sampler.yaml
+    layers-1h.yaml, layers-12h.yaml, layers-1d.yaml, layers-7d.yaml
+    marine-layers-1h.yaml, ...
+    files/<study>.csv.gz
+    files/shared.csv.gz
+    shared/hii/...
+    shared/bioclim/...
+    studies/<study>/
+        trajectories.csv
+        steps-1h.csv, ...
+        manifest.json
+        rasters/<existing layout>
+        points/<existing layout>
+        cache/<existing layout>
+```
+
+`release.yaml` records the release version in `release`, and lists the studies, the `mini` and `marine` study groups, supported intervals, saved configuration filenames, known unavailable combinations, and the publication URL. It also holds the small preparation records described in section 7. Use ordinary dictionaries and YAML.
+
+Retain `status: draft` for a directory where the maintainer has prepared the small release files, and `status: final` for the published definition. This is only a distinction between preparation and publication. v1 has no `base_release`, `update_studies`, or `update_timescales` fields, and no inheritance from an earlier release.
+
+Resolve the data root in this order: explicit `data_root` or `--data-root`, `MOVEBENCH_DATA_ROOT`, the paths configuration, then `./data`. Preserve `MOVEBENCH_PATHS_CONFIG` and `--paths-config`. An explicitly requested missing configuration file should raise its normal file error. Require HII/Bioclim paths only when those layers are used.
+
+Keep the small published definitions and configuration files in the Python package under `movebench/releases/<version>/`. A local release directory can supply its own definition. Readers must not contact a website to discover a release or download missing data automatically.
+
+Resolve and retain the concrete data directory when constructing a `Study`. Add `timescale="1h"` to the dataset-reading methods and their `layer_plan`/`layer_io` helpers so they can choose the saved configuration for another interval. For example, `study.issf_dataset(timescale="12h")` uses that release's twelve-hour settings, including the marine settings for a marine study. Keep the existing method names.
+
+An explicit layer configuration can continue to select layers and supply its forecast interval. Released prediction rows and fitted preparation values still come from the saved release. Producing different observation pairs or new point data belongs in an unversioned working directory.
+
+## 4. Prepare and package v1 without copying the large data trees
+
+Keep two maintainer scripts with separate responsibilities.
+
+`stage_release.py` copies the original trajectory CSVs and configuration files, calculates the saved observation pairs and fitted values, and writes the small release records. It does not read raster pixels, read point arrays, or walk the raster directory tree.
+
+```bash
+python stage_release.py --release 1.0.0-dev1 \
+    --recipe configs/releases/1.0.0.yaml \
+    --input-dir data/rasters/studies \
+    --data-root data/rasters
+```
+
+Create `configs/releases/1.0.0.yaml` with these fields. Relative input filenames resolve against the recipe's directory.
+
+| Field | Initial contents |
+|---|---|
+| `studies` | The 147 `study_id` values in `data/rasters/zips_v1.0/movebench_zips_v1_manifest.csv`. |
+| `named_sets` | Copies of `MINI_STUDIES` and `MARINE_STUDIES` from `movebench/study.py`, under `mini` and `marine`. |
+| `timescales` | Keys `1h`, `12h`, `1d`, and `7d`. Each has `layers_config: ../layers/all_ae_<interval>_<interval>.yaml` and `marine_layers_config: ../layers/all_ae_plus_marine_<interval>_<interval>.yaml`, substituting the interval. |
+| `sampler_config` | `../samplers/issf_defaults.yaml`. |
+| `splits` | `train`, `test_temporal`, `test_individual`, in that order. |
+| `unsupported` | A mapping from study ID to interval to reason, with exactly the 21 entries in section 11. |
+| `shared_sources` | HII and Bioclim input directories from the maintainer's paths configuration, with a maintainer-assigned source revision for each. |
+| `raster_revision`, `point_revision` | Integers, initially `1`. These describe changes to data preparation, as explained in section 7. |
+| `publication_url` | The maintainer's publication base URL. It may be omitted for local preparation tests. |
+
+Allow `--studies` and `--timescales` to limit a staging run, including small test datasets. They specify the complete scope of that staged release, not changes to a previous release. Finalization uses that recorded scope. Rerunning staging repeats the selected preparation and replaces its small outputs; it does not record checkpoints or touch rasters, point arrays, caches, or benchmark runs.
+
+`finalize_release.py` reads the staged records and packages the accepted files supplied by the maintainer:
+
+```bash
+python finalize_release.py --release 1.0.0-dev1 --version 1.0.0 \
+    --data-root data/rasters \
+    --artifacts-dir data/rasters/studies \
+    --raster-archives-manifest data/rasters/zips_v1.0/movebench_zips_v1_manifest.csv \
+    --output-dir release_builds/1.0.0
+```
+
+The output directory must not already exist. The script leaves the source studies, existing ZIPs, and staging directory in place. It does not rerun selection, refit the sampler, generate rasters, or rebuild point arrays.
+
+The existing raster archive CSV supplies `study_id`, `file_name`, `content_url`, and `content_size_bytes`. Resolve local ZIP filenames relative to that CSV. Read one ZIP's directory of member names at a time, retain the recorded URL and member names, and select entries for the release's raster configurations. Do not unpack or rewrite these archives.
+
+Create the following new files:
+
+| Output | Contents and source |
+|---|---|
+| `<study>-points.zip` | Existing point arrays and their descriptions for the included intervals and training/test groups, read directly from `--artifacts-dir`. |
+| `trajectories.zip` | Original `trajectories.csv` files, saved `steps-*.csv` files, updated study descriptions, and the final release definition/configurations. |
+| `shared.zip` | The required HII/Bioclim rasters, read directly from the configured source directories. |
+| `files/<study>.csv.gz` | The complete list of published files for that study and where to download each one. |
+| `files/shared.csv.gz` | The equivalent list for the shared environmental rasters. |
+| `release.yaml` and configuration YAMLs | Small standalone copies for publication and inclusion in the Python package. |
+
+All new ZIPs use `ZIP_STORED`, meaning no compression, so the existing download approach can read individual files. ZIP creation does require reading the new archive contents and enough space for the archive files. It does not require a second extracted data tree.
+
+The published definition uses paths relative to the release for HII/Bioclim. The maintainer's absolute source directories remain preparation inputs and must not become required paths on users' machines.
+
+Use existing point-store manifests to enumerate their files. A point store is the existing directory containing the sampled coordinates, environmental arrays, and a JSON description for a particular study, interval, and training/test group. Add `input_hash` to the point-store and normalization JSON copies placed in the ZIPs. Leave source JSON files and arrays unchanged during packaging.
+
+Exclude caches, model checkpoints, run outputs, scratch files, and download reports. Packaging accepts the maintainer's stated relationship between the prepared records and existing data. It does not add a scientific audit or compare large arrays against newly calculated expectations. Missing required inputs raise normal file errors.
+
+## 5. Record file locations and download selected files
+
+Use this three-column file list:
+
+```csv
+path,archive,member
+rasters/<hash>/chips/high_res/00123.tif,https://data.csail.mit.edu/movebench/<study>.zip,<study>/rasters/<hash>/chips/high_res/00123.tif
+points/train/<hash>/<sampler>/shared/shared.npy,1.0.0/<study>-points.zip,<study>/points/train/<hash>/<sampler>/shared/shared.npy
+steps-12h.csv,1.0.0/trajectories.zip,studies/<study>/steps-12h.csv
+```
+
+`path` is the installed path relative to the study directory. `archive` is an absolute ZIP URL or a path relative to the publication URL. `member` is the filename inside that ZIP. The placeholders show the existing raster/sampler identifiers and directory layout; they are not new naming rules.
+
+There is one chosen source for each installed file. The original trajectories, saved steps, and study's `manifest.json` come from the new `trajectories.zip`. Older copies inside the raster ZIPs must not overwrite them. The shared file list uses paths relative to the release's `shared/` directory. In `shared.zip`, keep member paths under `hii/` and `bioclim/`.
+
+The definition and configuration files are at the root of `trajectories.zip`; study files are under `studies/<study>/`. Their fixed names allow the downloader to install the release settings without another file-list format. The per-study file lists remain standalone downloads at `files/<study>.csv.gz` and are saved locally too.
+
+Support these commands:
+
+```bash
+movebench download trajectories --release 1.0.0 --studies all
+
+movebench download points --release 1.0.0 --studies mini \
+    --timescales 1h --splits train --layers ndvi,dem
+
+movebench download rasters --release 1.0.0 --studies mini \
+    --timescales 1h --splits test_temporal,test_individual --layers ndvi,dem
+```
+
+Omitted release means the package default. Omitted filters mean all applicable entries in the release. The trajectories command installs `trajectories.csv`, all saved `steps-*.csv` files, and study descriptions for the selected studies; its files are small enough that it does not need interval or layer filtering. Keep `--data-root`, `--paths-config`, existing selection parsing, and the existing named study groups. Accept `ndvi` as an alias for `landsat_ndvi` without creating a general alias system.
+
+Select studies from the release definition even when nothing has been downloaded yet. Point and raster commands install the release settings and study records they need, so users do not have to run the trajectories command first. Report known unavailable study/interval combinations using their saved reasons.
+
+For rasters, use the saved start observation IDs to select the requested training/test rows. Download the required chip groups and any input layers needed to calculate a requested derived layer. A chip is the existing raster image around an observation; a group may contain several bands in one TIFF. Download that TIFF intact. For larger tiled rasters, use the existing tile indexes, years, and query-bound calculations to select the files covering the requested observations. Do not change Google Earth Engine requests, tile numbering, or raster-generation code.
+
+For point data, download only the requested layer arrays for the selected intervals and training/test groups. Also install their coordinate/movement array, `shared/shared.npy`, and the training statistics used to rescale environmental values, called normalization. Downloading test data may require the training statistics JSON, but it does not require downloading every training array. Keep the complete statistics file; do not rewrite it for each layer selection.
+
+Preserve the published point-store description locally as `published-manifest.json`. Write the existing reader-facing `manifest.json` to describe only the layers actually installed. When another layer arrives, extend that local description without losing earlier layers. This is necessary because the existing reader checks that the files named in its manifest exist.
+
+Extend the existing download state so it retains each completed file's archive/member source across successive subset downloads. A change to one archive must not delete files supplied by another archive. Preserve temporary `.part` files followed by final rename, the existing retry behavior, and ZIP's CRC32 corruption checks. Read sizes and checksums from ZIP metadata; do not scan downloaded rasters or arrays to calculate new hashes.
+
+Use the existing HTTP range reader and ZIP transport. A range request fetches part of the remote ZIP, allowing selected files to be installed without downloading the full archive. Match entries using their recorded member names: the different archives do not all have the same directory prefix. Replace the old bare hosted-download command with the three subcommands above; keep `download gee` for existing research workflows.
+
+## 6. Make datasets and benchmarks use the selected release
+
+Saving the observation pairs is only useful if the code actually reads them. Update raster prediction datasets, benchmark input counts, and evaluation answers to use the saved rows and fitted limits. Existing point arrays remain unchanged. Preserve their recorded observation order and values. Keep MoveFormer using the stored 32-bit values as it does now.
+
+Where the baseline or iSSF grid code currently repeats training-data preparation to recover the official sampler, restore the saved fitted sampler information instead. This does not change model training or model-specific fitting. Ordinary model training continues as before.
+
+Keep raw movement-history calculations and the explicit raw-points mode of `ChipDataset` unchanged. Missing required release records should produce an error; they should not cause the software to silently select new observation pairs. Explicit unversioned use retains the existing preparation behavior.
+
+Benchmark planning must resolve the release and data root once and pass them through local and queued jobs. Include them when identifying runs, grouping studies to train a model together, and caching resolved file locations. This prevents two releases from accidentally sharing results or reading each other's files. Preserve the preparation fingerprint in those job records. Do not change scoring, model numerics, or scheduling behavior.
+
+Keep `pack` working on released data. It builds local training caches from downloaded files; this is different from creating new official environmental data. Pass the selected release, data root, and saved configurations through local packing and Slurm workers. Store caches under the selected study directory and preserve the existing cache formats.
+
+The existing ingestion, Google Earth Engine generation, point extraction, and normalization-writing entry points must explicitly retain their unversioned behavior when the package default changes. Calls through a release-bound `Study` must not overwrite official data; direct users to an unversioned working directory for those operations. Do not add custom-sampler exceptions or a new research CLI. Normal cache creation and benchmark output remain allowed.
+
+## 7. Keep enough information for later reuse
+
+Keep published archive URLs and contents unchanged, including the old raster URLs that do not contain a release number. A later release can point directly to an existing ZIP member. The downloader already needs this ability for v1's mixture of old raster ZIPs and new ZIPs.
+
+Save copies of the layer and sampler YAML files. Also save the used layer definitions, including inputs to derived layers. These definitions describe the source collection, bands, and processing settings and can change when the code changes. Store them once per layer in `release.yaml` using the existing `LayerSpec` fields.
+
+Record the recipe's revision numbers for raster preparation, point preparation, and shared environmental sources. A change to raster-generation behavior or an intentional source refresh changes `raster_revision`; a change to point extraction or normalization behavior changes `point_revision`. Each shared source has its own recorded revision. These are maintainer-recorded labels for changes to how data is made. They do not trigger rebuilding anything in v1.
+
+Calculate `input_hash` from the saved observation-table fingerprint, fitted limits and sampler, used layer/raster settings and definitions, shared-source revisions, existing `LOCAL_GEOMETRY` setting, and raster/point revision numbers. Use SHA-256 over a consistent JSON representation. Exclude release names, absolute paths, and timestamps of file creation. This reads the saved table and preparation records, not raster pixels or point arrays.
+
+The saved records explain the accepted data and give later software inputs for comparison. A matching fingerprint is not a new scientific validation of the supplied arrays.
+
+Retain the release file lists and completed-download records on users' machines. A future installer can use them to identify which already downloaded file came from a particular archive member. v1 does not search other installed releases, copy their files, or share their disk storage. Those choices remain open for the release that implements them.
+
+One small compatibility check is enough now: hand-write a test release definition and file list that select an unchanged file from an original archive and a changed file from a second archive. Verify that the downloader installs both using the same format. This tests the file format without building automatic release comparison or update staging.
+
+## 8. Implementation order and checks
+
+Use `/data/vision/beery/scratch/justin/micromamba/envs/movebench2/bin/python` and follow `AGENTS.md`. Use small synthetic test datasets, called fixtures below, and the existing tests. The expected new maintained Python files are `movebench/release.py`, `stage_release.py`, and `finalize_release.py`; extend the existing readers and commands for the rest. No new dependencies or supporting service are needed.
+
+**Step 1: Write and read the saved observation pairs and preparation values.**
+
+Work in `trajectories.py`, `features/points.py`, and only the sampler-restoration portion of `ssf_grid.py`. Check exact row IDs/order, coordinates, timestamps, text animal identifiers, and restored sampler behavior, including the case with one observed training length. Verify that saved steps can be read when the original trajectory CSV is absent. Preserve the existing regression starts `[20]` for train, `[30, 50]` for temporal test, and `[20, 10, 60, 30, 50]` for combined selection.
+
+**Step 2: Resolve release directories and configurations.**
+
+Add the small definition-loading functions in `release.py`; update `paths.py`, `Study`, and study-set lookup. Check two local fixture releases and explicit unversioned data, root overrides, unavailable releases, and study selection before download. Keep the shipped default unversioned during implementation.
+
+**Step 3: Add staging for a complete selected scope.**
+
+Add `stage_release.py` and the v1 recipe. Check one study at two intervals, an explicitly unavailable interval, and a repeated staging run. Verify that original files and a sentinel raster/point file are untouched. Do not add earlier-release inheritance or progress tracking.
+
+**Step 4: Package existing data and write file lists.**
+
+Add `finalize_release.py`. Use an existing fixture raster ZIP containing deliberately old trajectory metadata, plus small point and shared-source fixtures. Verify that the raster ZIP is unchanged, the new ZIPs contain the expected files, and the file list selects the new trajectory metadata. Confirm that source arrays/JSONs are unchanged and no preparation or extraction function is called.
+
+**Step 5: Connect the saved preparation records to dataset readers.**
+
+Update `datasets/chips.py`, `datasets/deepssf_gpu.py`, the relevant point-dataset helpers, and baseline/iSSF sampler callers. Propagate release paths and saved settings through `Study`. In a released-data fixture, make the old preparation functions raise if called and verify that reading still succeeds. Run the existing geometry and sampler regressions relevant to these changes.
+
+**Step 6: Implement the three download subcommands.**
+
+Update `cli/download.py` and the selection/installation parts of `layers/download_zip.py`; change `LayerIO`, the environmental raster reader, only where shared-source paths must resolve within the release. Exercise study/interval/split/layer selection, a derived raster layer, a multi-band TIFF, and an annual tile. Install one point layer, load it, add another, and load both. Check required training statistics, the choice of new trajectory metadata, coexistence of several source archives, retained source records, retry after interruption, and the existing CRC failure behavior. Include the hand-written future-release fixture from section 7.
+
+**Step 7: Connect benchmarks and packing jobs.**
+
+Update `bench/config.py`, `bench/artifacts.py`, `bench/evaluation/runner.py`, and the planning/run/summary code where paths or job identities are resolved. Update `pack.py`, its CLI and Slurm worker arguments, and the existing cache helper's study-directory assumption. Check that two releases produce their own saved counts and evaluation answers; a queued job retains its release after the package default changes; and a small released study can be packed. Make the narrow changes that keep ingestion and data-generation commands explicitly unversioned.
+
+**Step 8: Package definitions, document, and verify the installed package.**
+
+Add the final small YAML files to package data, preserving existing benchmark assets. Update the README and getting-started commands. Build/install the wheel into a temporary location and load a tiny release fixture outside the checkout without repository configuration files or network access. Run the relevant existing CLI, dataset, packing, and benchmark checks once. Do not launch full preparation, Google Earth Engine, training, or upload jobs as verification.
+
+## 9. Maintainer publication and existing local data
+
+The maintainer prepares the full recipe, runs packaging, and publishes the new ZIPs, file lists, and definitions. Verify a real selected download that combines the original raster archives with the new files. Only then include the final definitions in the distributed package and set `LATEST_RELEASE` to `"1.0.0"`. Python package versions and data release versions remain independent.
+
+After packaging, the maintainer adopts the current local files through one-time directory moves. `data/rasters/` currently points to `/archive/vision/beery/movebench`. On that filesystem, move `studies/` to `releases/1.0.0/studies/`, `human_impact_index/` to `releases/1.0.0/shared/hii/`, and `bioclim/` to `releases/1.0.0/shared/bioclim/`. Keep these as directory renames on that filesystem, without copying file contents.
+
+Install the final release settings, file lists, saved observation tables, and updated study/point/normalization JSONs into that location. Leave the existing raster and point-array files in place. Update configured HII/Bioclim paths and keep `zips_v1.0/` unchanged. Document this maintainer operation; do not build a general migration tool or make staging perform it.
+
+## 10. Work deferred and assumptions left for review
+
+The following are outside v1:
+
+- Choosing a previous release as a base and automatically retaining its unchanged studies or intervals.
+- Automatically deciding whether chips, tiles, or point stores can be reused.
+- Refactoring the tile-generation planner to match tiles across releases.
+- Producing update-only archives by comparing releases. v1 only combines the explicitly supplied existing raster archives with the new archives it creates.
+- Reusing another installed release to avoid downloads or deciding how several installed releases share disk space.
+- Custom data preparation inside official release directories, including custom-sampler exceptions.
+- Resume ledgers, automatic dependency analysis, new databases, separate validation systems, and new data formats for raster or point arrays.
+
+v1 records file origins and preparation settings. Comparing those records across releases and automatically preparing updates will be implemented when a later release needs them.
+
+The required saved observation pairs, all four download filters, and uncompressed ZIP packaging are settled requirements. They are not open review questions.
+
+Two working assumptions remain explicit. First, a user may need a newer `movebench` package to use a future release and its new reuse features; their older downloaded data should remain usable. Second, the supplied rasters and point arrays are accepted as corresponding to the stated preparation inputs. This work does not re-audit that scientific relationship.
+
+Before real packaging/publication, the maintainer must confirm the publication URL, continued availability of the original archives, sufficient space for the new ZIPs, and HTTP range support for the new hosted files. These are deployment facts to verify, not reasons to expand the release software. The mechanism for future local storage savings remains deliberately undecided.
+
+## 11. Known unavailable study/interval combinations
+
+Put the following 21 entries in the recipe's `unsupported` mapping. They are accepted exclusions for v1, not unfinished preparation jobs. The reasons concern training observations from the same animal.
+
+The existing selection rules accept intervals of 30–90 minutes for 1h, 6–18 hours for 12h, and 3.5–10.5 days for 7d. A usable starting observation also needs an earlier observation in the same continuous track segment to establish the animal's direction. Preserve these rules.
+
+| Study | Interval | Reason to record |
+|---|---|---|
+| `BastilleRousseau_9eaf99f2_raw_merged_Chelonoidis_hoodensis` | 1h | Shortest separation between training observations is 11.97 hours; none fit 30–90 minutes. |
+| `Beck_0b812dab_raw_merged` | 1h | Shortest separation is 3.92 hours; none fit 30–90 minutes. |
+| `Boyce_3a171441_raw_merged` | 1h | Shortest separation is 1.96 hours; none fit 30–90 minutes. |
+| `Chynoweth_161b478c_raw_merged` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
+| `Eby_c5d8e38f_raw_merged` | 7d | Longest training track segment after applying the existing gap rule is 51.86 hours, below the required 84 hours. |
+| `Matthes_316cff40_raw_merged` | 1h | Shortest separation is 3 hours; none fit 30–90 minutes. |
+| `Pezzo_2f7d3d21_raw_merged` | 7d | Longest training track segment after applying the existing gap rule is 67.73 hours, below the required 84 hours. |
+| `Power_6360747f_raw_merged` | 1h | Shortest separation is 23.97 hours; none fit 30–90 minutes. |
+| `Power_6360747f_raw_merged` | 12h | Shortest separation is 23.97 hours; none fit 6–18 hours. |
+| `Power_b06f7d4d_raw_merged` | 1h | Shortest separation is 5.96 hours; none fit 30–90 minutes. |
+| `Prugh_e7808391_raw_merged_Canis_latrans` | 1h | The sole pair within 30–90 minutes starts at the animal's first observation, so its incoming direction cannot be determined. No training examples remain. |
+| `Prugh_e7808391_raw_merged_Lynx_rufus` | 1h | Shortest separation is 2.22 hours; none fit 30–90 minutes. |
+| `Scasta_2facc53d_raw_merged` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
+| `Wicks_d7a990d0_raw_merged` | 1h | Shortest separation is 4.96 hours; none fit 30–90 minutes. |
+| `aikens2024_pronghorn` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
+| `aikens2025_pronghorn` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
+| `amtdeer_wgs84` | 1h | Shortest separation is 5.96 hours; none fit 30–90 minutes. |
+| `cazzi2016_hyena` | 1h | Shortest separation is 1.95 hours; none fit 30–90 minutes. |
+| `hooten2018_mountain_lion_AM80` | 1h | Shortest separation is 2.96 hours; none fit 30–90 minutes. |
+| `potts2022_pig` | 1h | Shortest separation is 1.95 hours; none fit 30–90 minutes. |
+| `tsavo_lions` | 1h | Shortest separation is 4 hours; none fit 30–90 minutes. |
+
+Old raster files exist for Pezzo at 7d and tsavo_lions at 1h. Their presence does not make those combinations available under the current trajectories and selection rules. Do not infer availability from files on disk or perform cleanup as part of this release work.

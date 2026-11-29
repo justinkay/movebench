@@ -9,6 +9,7 @@ from scipy import stats
 from tqdm import tqdm
 
 from movebench.datasets.chips import make_grid_loader
+from movebench.features.points import restore_sampler_state
 from movebench.geometry import LOCAL_GEOMETRY, centered_grid_coordinates_m
 
 GRID_QUADRATURE_SUBCELLS = 2
@@ -47,35 +48,11 @@ def _replay_sampler_state(
     if len(valid_turns) == 0:
         raise ValueError("No valid train turn angles available for SSF grid prediction")
 
-    sampler = dict(train_manifest.sampler)
-    gamma = dict(sampler.get("gamma", {})) if isinstance(sampler.get("gamma"), dict) else {}
-    gamma_params = gamma.get("params")
-    if not (bool(gamma.get("used", False)) and isinstance(gamma_params, list) and gamma_params):
-        gamma_params = None
-    else:
-        gamma_params = tuple(float(x) for x in gamma_params)
-
-    vonmises = dict(sampler.get("vonmises", {})) if isinstance(sampler.get("vonmises"), dict) else {}
-    vonmises_params = vonmises.get("params")
-    if not (
-        bool(vonmises.get("used", False))
-        and isinstance(vonmises_params, list)
-        and vonmises_params
-    ):
-        vonmises_params = None
-    else:
-        vonmises_params = tuple(float(x) for x in vonmises_params)
-
-    return {
-        "valid_lengths": valid_lengths,
-        "valid_turns": valid_turns,
-        "num_candidates": int(sampler["num_candidates"]),
-        "random_seed": int(sampler["random_seed"]),
-        "gamma_used": gamma_params is not None,
-        "gamma_params": gamma_params,
-        "vonmises_used": vonmises_params is not None,
-        "vonmises_params": vonmises_params,
-    }
+    return restore_sampler_state(
+        dict(train_manifest.sampler),
+        step_lengths_m=valid_lengths,
+        turn_angles_rad=valid_turns,
+    )
 
 
 @lru_cache(maxsize=32)

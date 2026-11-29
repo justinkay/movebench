@@ -467,6 +467,67 @@ def build_train_sampler(
     )
 
 
+def serialize_sampler_state(
+    sampler: dict[str, Any], state: dict[str, Any]
+) -> dict[str, Any]:
+    """Include observed draw pools only where the fitted sampler uses them."""
+    saved = dict(sampler)
+    if not state["gamma_used"]:
+        saved["empirical_lengths_m"] = state["valid_lengths"].tolist()
+    if not state["vonmises_used"]:
+        saved["empirical_turns_rad"] = state["valid_turns"].tolist()
+    return saved
+
+
+def restore_sampler_state(
+    sampler: dict[str, Any],
+    *,
+    step_lengths_m: np.ndarray | None = None,
+    turn_angles_rad: np.ndarray | None = None,
+) -> dict[str, Any]:
+    """Restore fitted parameters, keeping caller-provided draw pools when supplied."""
+    gamma = dict(sampler.get("gamma", {})) if isinstance(sampler.get("gamma"), dict) else {}
+    gamma_params = gamma.get("params")
+    if not (
+        bool(gamma.get("used", False))
+        and isinstance(gamma_params, list)
+        and gamma_params
+    ):
+        gamma_params = None
+    else:
+        gamma_params = tuple(float(x) for x in gamma_params)
+
+    vonmises = (
+        dict(sampler.get("vonmises", {}))
+        if isinstance(sampler.get("vonmises"), dict)
+        else {}
+    )
+    vonmises_params = vonmises.get("params")
+    if not (
+        bool(vonmises.get("used", False))
+        and isinstance(vonmises_params, list)
+        and vonmises_params
+    ):
+        vonmises_params = None
+    else:
+        vonmises_params = tuple(float(x) for x in vonmises_params)
+
+    if step_lengths_m is None:
+        step_lengths_m = sampler["empirical_lengths_m"] if gamma_params is None else []
+    if turn_angles_rad is None:
+        turn_angles_rad = sampler["empirical_turns_rad"] if vonmises_params is None else []
+    return {
+        "valid_lengths": np.asarray(step_lengths_m, dtype=np.float64),
+        "valid_turns": np.asarray(turn_angles_rad, dtype=np.float64),
+        "num_candidates": int(sampler["num_candidates"]),
+        "random_seed": int(sampler["random_seed"]),
+        "gamma_used": gamma_params is not None,
+        "gamma_params": gamma_params,
+        "vonmises_used": vonmises_params is not None,
+        "vonmises_params": vonmises_params,
+    }
+
+
 @torch.no_grad()
 def _sample_from_raster(
     raster: Raster,

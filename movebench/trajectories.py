@@ -9,8 +9,11 @@ trajectories.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -41,6 +44,89 @@ class IntervalGapCutoffs:
 class IntervalStepSupport:
     gap_cutoffs: IntervalGapCutoffs
     max_step_length_m: float
+
+
+def write_prepared_steps(
+    study_dir: Path,
+    *,
+    timescale: str,
+    steps: pd.DataFrame,
+    support: IntervalStepSupport,
+    step_spec,
+    selected_splits: list[str],
+    sampler: dict[str, Any],
+    sampler_hash: str,
+    rasters_hash: str,
+) -> dict[str, Any]:
+    """Save selected steps and metadata, using sampler from serialize_sampler_state."""
+    manifest_path = study_dir / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    steps_path = study_dir / f"steps-{timescale}.csv"
+    steps.to_csv(steps_path, index=False)
+    gaps = support.gap_cutoffs
+    preparation = {
+        "status": "available",
+        "examples": steps_path.name,
+        "examples_sha256": hashlib.sha256(steps_path.read_bytes()).hexdigest(),
+        "selected_splits": list(selected_splits),
+        "step_spec": asdict(step_spec),
+        "support": {
+            "max_step_length_m": float(support.max_step_length_m),
+            "gap_cutoffs": [
+                [animal.item() if isinstance(animal, np.generic) else animal, gap.value]
+                for animal, gap in gaps.per_individual.items()
+            ],
+            "fallback_ns": None if gaps.fallback is None else gaps.fallback.value,
+        },
+        "sampler": sampler,
+        "sampler_hash": sampler_hash,
+        "rasters_hash": rasters_hash,
+        "split_counts": steps[SET_COL].value_counts().to_dict(),
+    }
+    manifest.setdefault("preparation", {})[timescale] = preparation
+    manifest_path.write_text(
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+    )
+    return preparation
+
+
+def read_prepared_steps(
+    study_dir: Path,
+    *,
+    timescale: str,
+    splits: list[str] | None = None,
+) -> tuple[pd.DataFrame, IntervalStepSupport, dict[str, Any]]:
+    """Read saved steps, fitted limits, and metadata without selecting or fitting."""
+    manifest = json.loads((study_dir / "manifest.json").read_text(encoding="utf-8"))
+    preparation = manifest["preparation"][timescale]
+    steps = pd.read_csv(
+        study_dir / preparation["examples"],
+        float_precision="round_trip",
+        dtype={
+            "point_id_start": "int64",
+            "point_id_end": "int64",
+            "burst_id": "int64",
+            INDIVIDUAL_COL: str,
+        },
+        parse_dates=["timestamp", "timestamp_end"],
+        date_format="ISO8601",
+    )
+    saved_support = preparation["support"]
+    fallback_ns = saved_support["fallback_ns"]
+    support = IntervalStepSupport(
+        gap_cutoffs=IntervalGapCutoffs(
+            per_individual={
+                animal: pd.Timedelta(nanoseconds, unit="ns")
+                for animal, nanoseconds in saved_support["gap_cutoffs"]
+            },
+            fallback=None if fallback_ns is None else pd.Timedelta(fallback_ns, unit="ns"),
+        ),
+        max_step_length_m=saved_support["max_step_length_m"],
+    )
+    if splits is not None:
+        split_keys = [canonicalize_split_key(split) for split in splits]
+        steps = steps.loc[steps[SET_COL].isin(split_keys)].copy()
+    return steps, support, preparation
 
 
 def bearing_rad(
