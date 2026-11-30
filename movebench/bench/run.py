@@ -42,6 +42,8 @@ def _predict_and_score(method, data, *, run_payload, run_dir):
     if scored is None:
         payload = method.predict(data)
         pred_path.parent.mkdir(parents=True, exist_ok=True)
+        if pred_path.is_symlink():
+            pred_path.unlink()
         torch.save(payload, pred_path)
         scored = evaluation_runner._score_split(
             split_key=split_key,

@@ -161,6 +161,43 @@ class BenchExecutionTest(unittest.TestCase):
                 self.assertEqual(predict.call_count, 1)
                 self.assertEqual(score.call_count, 3 if damage in {"unsupported_kind", "wrong_ids"} else 2)
 
+    def test_prediction_links_are_reused_and_replaced_without_writing_originals(self):
+        self.execute()
+        originals = self.root / "original_predictions"
+        originals.mkdir()
+        for path in (self.directory / "predictions").iterdir():
+            original = originals / path.name
+            path.rename(original)
+            path.symlink_to(original)
+        before = {path.name: path.read_bytes() for path in originals.iterdir()}
+        with patch.object(OriginMethod, "predict", side_effect=AssertionError("predicted")):
+            self.assertEqual(self.execute()["status"], "completed")
+        self.assertEqual(before, {path.name: path.read_bytes() for path in originals.iterdir()})
+        self.assertTrue(all(path.is_symlink() for path in (self.directory / "predictions").iterdir()))
+
+        path = self.directory / "predictions/test_temporal.pt"
+        original = originals / path.name
+        for damage in ("unreadable", "missing"):
+            with self.subTest(damage=damage):
+                path.unlink()
+                path.symlink_to(original)
+                if damage == "unreadable":
+                    original.write_bytes(b"damaged")
+                else:
+                    original.unlink()
+                with patch.object(OriginMethod, "predict", autospec=True, side_effect=OriginMethod.predict) as predict:
+                    self.assertEqual(self.execute()["status"], "completed")
+                self.assertEqual(predict.call_count, 1)
+                self.assertFalse(path.is_symlink())
+                if damage == "unreadable":
+                    self.assertEqual(original.read_bytes(), b"damaged")
+                else:
+                    self.assertFalse(original.exists())
+
+        self.assertEqual(run.execute_run_payload(self.payload, resume=False)["status"], "completed")
+        self.assertEqual((originals / "test_individual.pt").read_bytes(), before["test_individual.pt"])
+        self.assertFalse(any(path.is_symlink() for path in (self.directory / "predictions").iterdir()))
+
     def test_invalid_fresh_prediction_fails_once_and_retains_fit(self):
         with patch.object(OriginMethod, "predict", return_value={}) as predict:
             summary = self.execute()

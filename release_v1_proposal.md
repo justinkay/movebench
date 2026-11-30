@@ -144,13 +144,13 @@ Create `configs/releases/1.0.0.yaml` with these fields. Relative input filenames
 | `unsupported` | A mapping from study ID to interval to reason, with exactly the 21 entries in section 11. |
 | `shared_sources` | `hii` and `bioclim`, each with a `path` copied from the maintainer's paths configuration and a `revision`, initially `1`. Relative paths resolve against the recipe's directory. Staging records the absolute locations without opening those directories. |
 | `raster_revision`, `point_revision` | Integers, initially `1`. These describe changes to data preparation, as explained in section 7. |
-| `publication_url` | The maintainer's publication base URL. It may be omitted for local preparation tests. |
+| `publication_url` | `https://data.csail.mit.edu/movebench/`. New v1.0.0 files are served from its `1.0.0/` subdirectory. It may be omitted for local preparation tests. |
 
 Allow `--studies` and `--timescales` to limit a staging run, including small test datasets. They specify the complete scope of that staged release, not changes to a previous release. Finalization uses that recorded scope. Rerunning staging repeats the selected preparation and replaces its small outputs; it does not record checkpoints or touch rasters, point arrays, caches, or benchmark runs.
 
 Staging writes `status: draft` automatically and refuses to overwrite a final release. `--studies` accepts study IDs, and `--timescales` accepts interval names, separated by spaces or commas. To refresh an edited draft, pass its own `release.yaml` as `--recipe` and its `studies/` directory as `--input-dir`. The script then uses the edited observations and saved settings already in that draft. Each study manifest lists exactly the requested intervals; earlier files outside the recorded scope are left in place and must not be packaged.
 
-The script saves the used layer definitions, including inputs to derived layers, under `layer_definitions` in `release.yaml`, and the existing geometry identifier under `geometry`. The step-writing function writes the observation-pair CSV and returns its preparation record; staging collects the records and writes each study description once. Each available interval's study-manifest record receives the `input_hash` described in section 7. The v1 recipe intentionally omits `publication_url` until the publication location is confirmed.
+The script saves the used layer definitions, including inputs to derived layers, under `layer_definitions` in `release.yaml`, and the existing geometry identifier under `geometry`. The step-writing function writes the observation-pair CSV and returns its preparation record; staging collects the records and writes each study description once. Each available interval's study-manifest record receives the `input_hash` described in section 7.
 
 `finalize_release.py` reads the staged records and packages the accepted files supplied by the maintainer:
 
@@ -220,7 +220,7 @@ Omitted release means the package default. Omitted filters mean all applicable e
 
 Each download command automatically installs the release definition and settings, then uses them to select the requested studies and files. Point and raster commands also install the study records they need, so users do not have to run the trajectories command first. Report known unavailable study/interval combinations using their saved reasons.
 
-For the initial download, look for `trajectories.zip` at `https://data.csail.mit.edu/movebench/<version>/`. This is the proposed publication location and can be changed before publishing. Once the release definition is installed, use its `publication_url` to resolve the remaining relative download addresses.
+For the initial download, look for `trajectories.zip` at `https://data.csail.mit.edu/movebench/<version>/`. For v1.0.0, publish that file under `/archive/vision/beery/movebench/zips_v1.0/1.0.0/`. Once the release definition is installed, use its `publication_url` to resolve the remaining relative download addresses. The base URL excludes the version directory because the recorded relative addresses already include it.
 
 For rasters, use the saved start observation IDs to select the requested training/test rows. Download the required chip groups and any input layers needed to calculate a requested derived layer. A chip is the existing raster image around an observation; a group may contain several bands in one TIFF. Download that TIFF intact. For tiles, download all TIFFs and index files for the selected study, interval, and required layers, including all available years. Training/test selection restricts chips; tiles may cover additional areas and years. Keeping all listed tiles also allows the existing GPU reader to open them. Do not change Google Earth Engine requests, tile numbering, or raster-generation code.
 
@@ -317,7 +317,9 @@ Implement the result-loading and figure changes in section 6 before regenerating
 
 **Step 9: Prepare and perform the one-time benchmark result migration.**
 
-Follow section 9 after the benchmark run identifiers and destination data directories are settled. First produce the inventory and proposed old-to-new directory mapping for review. Test ordinary runs and a shared MoveFormer training run with its dependent prediction runs in a temporary results directory. Check that the normal results loader recognizes the migrated runs, scores and prediction files are unchanged, shared checkpoints still load, and model weights are unchanged. Applying the mapping to existing results is a separate maintainer operation after the mapping is reviewed.
+Follow section 9 after the benchmark run identifiers and destination data directories are settled. First produce the inventory and proposed old-to-new directory mapping for review. Test ordinary runs and a shared MoveFormer training run with its dependent prediction runs in a temporary results directory. Check that the normal results loader recognizes the migrated runs, scores and prediction files are unchanged, shared checkpoints still load, and model weights are unchanged. Verify that prediction files in the new run folders are symlinks, all original files stay unchanged, and later reruns replace links without overwriting their original files. Applying the mapping to existing results is a separate maintainer operation after the mapping is reviewed.
+
+The one-time script is `migrate_bench_results.py`; commands and the initial inventory are described in `release_results_migration.md`. The maintainer confirmed that the existing results used `/archive/vision/beery/movebench` and represent `1.0.0`. Until the final release metadata exist, the inventory leaves new directory names pending. Generate the completed mapping while the original study directory and the final release metadata are both available, before adopting the local data directories.
 
 **Step 10: Document and verify the installed package.**
 
@@ -325,11 +327,30 @@ Update the README and getting-started commands. Build/install the wheel into a t
 
 ## 9. Maintainer publication and existing local data
 
+All hosted assets must live under `/archive/vision/beery/movebench/zips_v1.0/`. The existing study ZIPs are final for v1.0.0: keep their contents, filenames, locations, and recorded download URLs unchanged. Place the new assets in a new `1.0.0/` subdirectory:
+
+```text
+/archive/vision/beery/movebench/zips_v1.0/
+  <study>.zip                     existing final ZIPs, unchanged
+  movebench_zips_v1_manifest.csv  existing archive list, unchanged
+  1.0.0/
+    trajectories.zip
+    <study>-points.zip
+    shared.zip
+    release.yaml
+    *.yaml                       saved layer and sampler settings
+    files/
+      <study>.csv.gz
+      shared.csv.gz
+```
+
+Use `https://data.csail.mit.edu/movebench/` as the public base URL, consistent with the existing archive list. New assets are published under `https://data.csail.mit.edu/movebench/1.0.0/`; existing ZIPs keep their current URLs directly under the base URL. The `release_builds/1.0.0` directory in the packaging example is a temporary build directory. After checking its contents, publish those contents in the new hosted subdirectory. Do not write a package over the existing ZIPs or change their embedded metadata; new metadata is supplied by the new archives and file lists.
+
 The maintainer prepares the full recipe, runs packaging, and publishes the new ZIPs, file lists, and definitions. Verify a real selected download that combines the original raster archives with the new files. Only then set `LATEST_RELEASE` to `"1.0.0"`. Python package versions and data release versions remain independent.
 
 After packaging, the maintainer adopts the current local files through one-time directory moves. `data/rasters/` currently points to `/archive/vision/beery/movebench`. On that filesystem, move `studies/` to `releases/1.0.0/studies/`, `human_impact_index/` to `releases/1.0.0/shared/hii/`, and `bioclim/` to `releases/1.0.0/shared/bioclim/`. Keep these as directory renames on that filesystem, without copying file contents.
 
-Install the final release settings, file lists, saved observation tables, and updated study/point/normalization JSONs into that location. Leave the existing raster and point-array files in place. Update configured HII/Bioclim paths and keep `zips_v1.0/` unchanged. Document this maintainer operation; do not build a general migration tool or make staging perform it.
+Install the final release settings, file lists, saved observation tables, and updated study/point/normalization JSONs into that location. Leave the existing raster and point-array files in place. Update configured HII/Bioclim paths. This adoption of local study data must not move or modify anything under `zips_v1.0/`. Document this maintainer operation; do not build a general migration tool or make staging perform it.
 
 Existing benchmark results need a separate one-time migration because the release, absolute data-root path, and preparation fingerprint now affect run directory names. Existing runs store their resolved settings in `resolved_run.json`; predictions, metrics, training histories, and model checkpoints are stored alongside that file. Reuse those outputs when the underlying experiment and data are unchanged.
 
@@ -338,10 +359,10 @@ The existing results also include records from before earlier benchmark refactor
 The migration proceeds as follows:
 
 1. Inventory the existing run settings, completion records, and shared-model dependencies without changing them. Establish the data directory used by the old runs; records that omit it cannot establish that fact by themselves. Choose the intended destination release and root, and produce an old-to-new run-directory mapping. Report runs that cannot be matched, missing dependencies, destination collisions, and active jobs. Keep unrelated archived results outside this operation.
-2. Match the saved experiment settings to the intended new run settings. A migration of unchanged unversioned data adds `release: null`, the confirmed absolute data root, and `input_hash: null`. Associating a result with `1.0.0` also requires confirming that its training inputs and evaluation examples match that release, and using the release's saved settings and preparation fingerprint. Compare relevant configuration contents and saved example records, not just filenames or example counts. A matching raster-directory name alone is insufficient. If equivalence cannot be established, retain the original result without relabeling it as a release result.
-3. Calculate new run identifiers with the existing planning code. Process shared training runs before their dependent prediction runs. Update the saved release/root/settings fields, per-study descriptions inside shared jobs, and references to shared training runs. Shared training identifiers also occur in training summaries and inside model checkpoints; update those descriptive fields together while preserving all model weights and numeric training results.
-4. Apply only the reviewed mapping to inactive runs. Save the original JSON records and any checkpoint files that need metadata changes, together with the directory mapping, so the operation can be reversed. Rename run directories on their existing filesystem without copying predictions or histories. Do not overwrite an existing destination. Renaming and editing the records must not invoke training, prediction, or metric recomputation.
-5. Load the migrated results through the normal benchmark code and check run counts, test splits, and scores against the inventory. Verify shared-checkpoint references and unchanged weights. Then rebuild report and figure caches from those results. Retain the mapping and original metadata as the record of this one-time operation.
+2. Match the saved experiment settings to `1.0.0` at the confirmed data root. Use the release's saved settings and preparation fingerprint. Compare relevant configuration contents and saved example records, not just filenames or example counts. A matching raster-directory name alone is insufficient. If equivalence cannot be established, retain the original result without relabeling it as a release result.
+3. Calculate new run identifiers with the existing planning code. Process shared training runs before their dependent prediction runs. Write updated release/root/settings fields, per-study descriptions inside shared jobs, and references to shared training runs into the new run records. Shared training identifiers also occur in training summaries and inside model checkpoints; update those descriptive fields in the new copies while preserving all model weights and numeric training results.
+4. Apply only the reviewed mapping to inactive runs. Create new run folders containing the updated JSON records and converted model files. Link each prediction file to its original file, and copy scores and histories so they can be updated independently. Keep the original run folders intact and retain the mapping; no separate backup directory is needed. Refuse to overwrite an existing destination. Mark each new run completed only after its converted files pass the checks. A later benchmark run must remove a prediction symlink before writing a replacement. This operation must not invoke training, prediction, or metric recomputation. Symlinks apply only to benchmark result files; the study-data directory moves described above remain the plan.
+5. Load the migrated results through the normal benchmark code and check run counts, test splits, and scores against the inventory. Verify shared-checkpoint references, unchanged weights, and unchanged original files. Then rebuild report and figure caches from those results. Keep the original folders in place while their predictions are linked. To undo the migration or clear an interrupted attempt, remove the new destination folders; the originals require no restoration.
 
 This migration preserves results; it does not make runs with different model settings, different examples, or missing outputs equivalent. Runs affected by those differences remain explicitly unmatched. Checking whether old runs qualify as `1.0.0` results is part of the migration review, not an assumption made by the installer. No automatic fallback to old run identifiers is needed in the normal benchmark code.
 
@@ -363,7 +384,7 @@ The required saved observation pairs, all four download filters, and uncompresse
 
 Two working assumptions remain explicit. First, a user may need a newer `movebench` package to use a future release and its new reuse features; their older downloaded data should remain usable. Second, the supplied rasters and point arrays are accepted as corresponding to the stated preparation inputs. This work does not re-audit that scientific relationship.
 
-Before real packaging/publication, the maintainer must confirm the publication URL, continued availability of the original archives, sufficient space for the new ZIPs, and HTTP range support for the new hosted files. These are deployment facts to verify, not reasons to expand the release software. The mechanism for future local storage savings remains deliberately undecided.
+The hosting directory and URL layout are settled in section 9. Before publication, verify that the web server serves the new `1.0.0/` subdirectory at the stated URL, that the original archive URLs remain available, that there is sufficient space for the new ZIPs, and that the new hosted files support HTTP range requests. These are deployment facts to verify, not reasons to expand the release software. The mechanism for future local storage savings remains deliberately undecided.
 
 ## 11. Known unavailable study/interval combinations
 
