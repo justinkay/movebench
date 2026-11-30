@@ -107,15 +107,17 @@ The first form uses the package's default data release. The last form uses the e
 
 `release.yaml` records the release version in `release`, and lists the studies, the `mini` and `marine` study groups, supported intervals, saved configuration filenames, known unavailable combinations, and the publication URL. It also holds the small preparation records described in section 7. Use ordinary dictionaries and YAML.
 
-Retain `status: draft` for a directory where the maintainer has prepared the small release files, and `status: final` for the published definition. This is only a distinction between preparation and publication. v1 has no `base_release`, `update_studies`, or `update_timescales` fields, and no inheritance from an earlier release.
+Store the study list under `studies` and groups under `named_sets`. Under `timescales`, each interval has a `layers_config` filename and a `marine_layers_config` filename. The `sampler_config` field names the saved sampler YAML. These filenames are relative to the directory containing `release.yaml`.
+
+Use `status: draft` for a working release that can be edited, and `status: final` for the published definition. Preparation methods allow drafts and unversioned data, and reject final releases. v1 has no `base_release`, `update_studies`, or `update_timescales` fields, and no inheritance from an earlier release.
 
 Resolve the data root in this order: explicit `data_root` or `--data-root`, `MOVEBENCH_DATA_ROOT`, the paths configuration, then `./data`. Preserve `MOVEBENCH_PATHS_CONFIG` and `--paths-config`. An explicitly requested missing configuration file should raise its normal file error. Require HII/Bioclim paths only when those layers are used.
 
 Keep the small published definitions and configuration files in the Python package under `movebench/releases/<version>/`. A local release directory can supply its own definition. Readers must not contact a website to discover a release or download missing data automatically.
 
-Resolve and retain the concrete data directory when constructing a `Study`. Add `timescale="1h"` to the dataset-reading methods and their `layer_plan`/`layer_io` helpers so they can choose the saved configuration for another interval. For example, `study.issf_dataset(timescale="12h")` uses that release's twelve-hour settings, including the marine settings for a marine study. Keep the existing method names.
+A `Study` stores the study name, optional release, and optional data root. Look up its paths and release settings when needed. Add `timescale="1h"` to the dataset-reading methods and their `layer_plan`/`layer_io` helpers so they can choose the saved configuration for another interval. For example, `study.issf_dataset(timescale="12h")` uses that release's twelve-hour settings, including the marine settings for a marine study. Keep the existing method names.
 
-An explicit layer configuration can continue to select layers and supply its forecast interval. Released prediction rows and fitted preparation values still come from the saved release. Producing different observation pairs or new point data belongs in an unversioned working directory.
+An explicit layer configuration can continue to select layers and supply its forecast interval. For unversioned data, the default one-hour configuration is `configs/layers/all.yaml`. Requests for another interval use the existing `all_ae_<interval>_<interval>.yaml` configuration, or `all_ae_plus_marine_<interval>_<interval>.yaml` for marine studies. Released prediction rows and fitted preparation values still come from the saved release. Producing different observation pairs or new point data belongs in a draft release or an unversioned working directory.
 
 ## 4. Prepare and package v1 without copying the large data trees
 
@@ -234,7 +236,7 @@ Benchmark planning must resolve the release and data root once and pass them thr
 
 Keep `pack` working on released data. It builds local training caches from downloaded files; this is different from creating new official environmental data. Pass the selected release, data root, and saved configurations through local packing and Slurm workers. Store caches under the selected study directory and preserve the existing cache formats.
 
-The existing ingestion, Google Earth Engine generation, point extraction, and normalization-writing entry points must explicitly retain their unversioned behavior when the package default changes. Calls through a release-bound `Study` must not overwrite official data; direct users to an unversioned working directory for those operations. Do not add custom-sampler exceptions or a new research CLI. Normal cache creation and benchmark output remain allowed.
+The existing ingestion, Google Earth Engine generation, point extraction, and normalization-writing entry points must explicitly retain their unversioned behavior when the package default changes. Calls through `Study` allow preparation in drafts and unversioned data, and reject final releases. Preparation methods keep their existing default configuration filenames; callers can explicitly supply the draft's layer and sampler files. Do not add custom-sampler exceptions or a new research CLI. Normal cache creation and benchmark output remain allowed.
 
 ## 7. Keep enough information for later reuse
 
@@ -305,7 +307,7 @@ The following are outside v1:
 - Refactoring the tile-generation planner to match tiles across releases.
 - Producing update-only archives by comparing releases. v1 only combines the explicitly supplied existing raster archives with the new archives it creates.
 - Reusing another installed release to avoid downloads or deciding how several installed releases share disk space.
-- Custom data preparation inside official release directories, including custom-sampler exceptions.
+- Custom data preparation inside final release directories, including custom-sampler exceptions.
 - Resume ledgers, automatic dependency analysis, new databases, separate validation systems, and new data formats for raster or point arrays.
 
 v1 records file origins and preparation settings. Comparing those records across releases and automatically preparing updates will be implemented when a later release needs them.

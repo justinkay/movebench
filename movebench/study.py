@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
+from dataclasses import dataclass
 from pathlib import Path
 
 from movebench import paths
@@ -9,6 +9,7 @@ from movebench.features.config import SamplerConfig, load_sampler_config
 from movebench.layers import REGISTRY
 from movebench.layers.config import load_layers_config
 from movebench.layers.plan import LayerPlan
+from movebench.release import LATEST_RELEASE, load_release
 from movebench.trajectories import (
     SET_COL,
     canonicalize_split_key,
@@ -90,12 +91,6 @@ NAMED_STUDY_SETS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _load_sampler(sampler_config: str | Path | SamplerConfig) -> SamplerConfig:
-    if isinstance(sampler_config, SamplerConfig):
-        return sampler_config
-    return load_sampler_config(sampler_config)
-
-
 def normalize_split_keys(split_keys: list[object]) -> list[str]:
     seen: set[str] = set()
     out: list[str] = []
@@ -108,8 +103,8 @@ def normalize_split_keys(split_keys: list[object]) -> list[str]:
     return out
 
 
-def _list_available_studies() -> list[str]:
-    root = paths.studies_root()
+def _list_available_studies(data_root: str | Path | None = None) -> list[str]:
+    root = paths.studies_root(root=data_root)
     if not root.exists():
         return []
     return sorted([p.name for p in root.iterdir() if p.is_dir()])
@@ -128,12 +123,32 @@ def selection_tokens(selection: str | list[str] | None) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def is_named_study_set(name: str) -> bool:
-    return str(name).strip().lower() in NAMED_STUDY_SETS
+def is_named_study_set(
+    name: str,
+    *,
+    release: str | None = LATEST_RELEASE,
+    data_root: str | Path | None = None,
+) -> bool:
+    named_sets = NAMED_STUDY_SETS
+    if release is not None:
+        _, definition = load_release(release, data_root=data_root)
+        named_sets = definition.get("named_sets", {})
+    return str(name).strip().lower() in named_sets
 
 
-def resolve_study_selection(selection: str | list[str] | None) -> list[str]:
-    available = _list_available_studies()
+def resolve_study_selection(
+    selection: str | list[str] | None,
+    *,
+    release: str | None = LATEST_RELEASE,
+    data_root: str | Path | None = None,
+) -> list[str]:
+    if release is None:
+        available = _list_available_studies(data_root)
+        named_sets = NAMED_STUDY_SETS
+    else:
+        _, definition = load_release(release, data_root=data_root)
+        available = definition["studies"]
+        named_sets = definition.get("named_sets", {})
     available_set = set(available)
     tokens = selection_tokens(selection)
     if not tokens:
@@ -145,10 +160,10 @@ def resolve_study_selection(selection: str | list[str] | None) -> list[str]:
             key = token.lower()
             if key == "all":
                 candidates = available
-            elif key in NAMED_STUDY_SETS:
+            elif key in named_sets:
                 candidates = [
                     study_id
-                    for study_id in NAMED_STUDY_SETS[key]
+                    for study_id in named_sets[key]
                     if study_id in available_set
                 ]
             else:
@@ -161,9 +176,13 @@ def resolve_study_selection(selection: str | list[str] | None) -> list[str]:
     if not studies:
         raise ValueError(
             "No studies resolved. "
-            f"Expected studies under: {paths.studies_root()} "
+            f"Expected studies under: {paths.studies_root(root=data_root, release=release)} "
             "(override with env MOVEBENCH_DATA_ROOT or config.env)."
         )
+    if release is not None:
+        unknown = sorted(set(studies) - available_set)
+        if unknown:
+            raise ValueError(f"Studies not in release {release!r}: {unknown}")
     return studies
 
 
@@ -204,9 +223,17 @@ def _manifest_split_keys_from_count_fields(
 @dataclass(frozen=True)
 class Study:
     study_id: str
+    release: str | None = LATEST_RELEASE
+    data_root: str | Path | None = None
 
     def __post_init__(self) -> None:
-        sd = paths.study_dir(self.study_id)
+        if self.release is not None:
+            _, definition = load_release(self.release, data_root=self.data_root)
+            if self.study_id not in definition["studies"]:
+                raise ValueError(
+                    f"Study {self.study_id!r} is not in release {self.release!r}"
+                )
+        sd = self.study_dir
         if not sd.exists():
             raise FileNotFoundError(f"Study directory not found: {sd}")
         traj = sd / "trajectories.csv"
@@ -215,7 +242,7 @@ class Study:
 
     @property
     def study_dir(self) -> Path:
-        return paths.study_dir(self.study_id)
+        return paths.study_dir(self.study_id, root=self.data_root, release=self.release)
 
     @property
     def trajectories_path(self) -> Path:
@@ -226,8 +253,17 @@ class Study:
         return self.study_dir / "manifest.json"
 
     @classmethod
-    def list_available(cls) -> list[str]:
-        return _list_available_studies()
+    def list_available(
+        cls,
+        *,
+        release: str | None = LATEST_RELEASE,
+        data_root: str | Path | None = None,
+    ) -> list[str]:
+        """List release studies, or installed studies for unversioned data."""
+        if release is None:
+            return _list_available_studies(data_root)
+        _, definition = load_release(release, data_root=data_root)
+        return list(definition["studies"])
 
     def split_inventory(self) -> dict[str, object]:
         if self.manifest_path.exists():
@@ -264,16 +300,60 @@ class Study:
         return _build_split_inventory(split_keys)
 
     def layer_plan(
-        self, layers_config: str | Path = "configs/layers/all.yaml"
+        self,
+        layers_config: str | Path | None = None,
+        *,
+        timescale: str = "1h",
     ) -> LayerPlan:
+        if layers_config is None:
+            if self.release is None:
+                layers_config = "configs/layers/all.yaml"
+                if timescale != "1h":
+                    prefix = (
+                        "all_ae_plus_marine" if self.study_id in MARINE_STUDIES else "all_ae"
+                    )
+                    layers_config = f"configs/layers/{prefix}_{timescale}_{timescale}.yaml"
+            else:
+                config_dir, definition = load_release(
+                    self.release, data_root=self.data_root
+                )
+                settings = definition["timescales"][timescale]
+                marine = definition.get("named_sets", {}).get("marine", [])
+                key = "marine_layers_config" if self.study_id in marine else "layers_config"
+                layers_config = config_dir / settings[key]
         cfg = load_layers_config(layers_config)
         return REGISTRY.resolve(cfg)
 
-    def layer_io(self, layers_config: str | Path = "configs/layers/all.yaml"):
+    def layer_io(
+        self, layers_config: str | Path | None = None, *, timescale: str = "1h"
+    ):
         from movebench.layers.io import LayerIO
 
-        plan = self.layer_plan(layers_config)
+        plan = self.layer_plan(layers_config, timescale=timescale)
         return LayerIO(study_dir=self.study_dir, plan=plan)
+
+    def _load_sampler(
+        self, sampler_config: str | Path | SamplerConfig | None
+    ) -> SamplerConfig:
+        if sampler_config is None:
+            if self.release is None:
+                sampler_config = "configs/samplers/issf_defaults.yaml"
+            else:
+                config_dir, definition = load_release(
+                    self.release, data_root=self.data_root
+                )
+                sampler_config = config_dir / definition["sampler_config"]
+        if isinstance(sampler_config, SamplerConfig):
+            return sampler_config
+        return load_sampler_config(sampler_config)
+
+    def _require_editable(self) -> None:
+        if self.release is not None:
+            _, definition = load_release(self.release, data_root=self.data_root)
+            if definition["status"] != "draft":
+                raise ValueError(
+                    "Preparing data requires a draft release or Study(..., release=None)."
+                )
 
     def download_rasters(
         self,
@@ -283,6 +363,7 @@ class Study:
         n_workers: int = 16,
         skip_existing: bool = True,
     ) -> dict:
+        self._require_editable()
         from movebench.layers import download as mb2dl
 
         cfg = load_layers_config(layers_config)
@@ -383,10 +464,11 @@ class Study:
         n_workers: int = 16,
         skip_existing: bool = True,
     ) -> dict:
+        self._require_editable()
         from movebench.features.points import extract_point_feature_stores
 
         plan = self.layer_plan(layers_config)
-        sampler = _load_sampler(sampler_config)
+        sampler = self._load_sampler(sampler_config)
         if splits is None:
             splits = list(self.split_inventory()["split_keys"])
         else:
@@ -406,8 +488,9 @@ class Study:
         self,
         *,
         split: str = "train",
-        layers_config: str | Path = "configs/layers/all.yaml",
+        layers_config: str | Path | None = None,
         sampler_config: str | Path | SamplerConfig | None = None,
+        timescale: str = "1h",
         mode: str = "points",
         output_hw: tuple[int, int] = (101, 101),
         normalize: bool = True,
@@ -415,8 +498,12 @@ class Study:
     ):
         from movebench.datasets.chips import ChipDataset
 
-        plan = self.layer_plan(layers_config)
-        sampler = None if sampler_config is None else _load_sampler(sampler_config)
+        plan = self.layer_plan(layers_config, timescale=timescale)
+        sampler = (
+            None
+            if sampler_config is None and self.release is None
+            else self._load_sampler(sampler_config)
+        )
         return ChipDataset(
             study_dir=self.study_dir,
             trajectories_path=self.trajectories_path,
@@ -433,8 +520,9 @@ class Study:
         self,
         *,
         split: str = "train",
-        layers_config: str | Path = "configs/layers/all.yaml",
-        sampler_config: str | Path | SamplerConfig = "configs/samplers/issf_defaults.yaml",
+        layers_config: str | Path | None = None,
+        sampler_config: str | Path | SamplerConfig | None = None,
+        timescale: str = "1h",
         output_hw: tuple[int, int] = (101, 101),
         normalize: bool = True,
         selected_splits: list[str] | None = None,
@@ -444,7 +532,8 @@ class Study:
         chips = self.chip_dataset(
             split=split,
             layers_config=layers_config,
-            sampler_config=sampler_config,
+            sampler_config=self._load_sampler(sampler_config),
+            timescale=timescale,
             mode="steps",
             output_hw=output_hw,
             normalize=normalize,
@@ -456,8 +545,9 @@ class Study:
         self,
         *,
         split: str = "train",
-        layers_config: str | Path = "configs/layers/all.yaml",
-        sampler_config: str | Path | SamplerConfig = "configs/samplers/issf_defaults.yaml",
+        layers_config: str | Path | None = None,
+        sampler_config: str | Path | SamplerConfig | None = None,
+        timescale: str = "1h",
         context_splits: list[str] | None = None,
         max_len: int = 500,
         min_len: int = 2,
@@ -467,8 +557,8 @@ class Study:
     ):
         from movebench.datasets.moveformer import MoveFormerPointStoreDataset
 
-        plan = self.layer_plan(layers_config)
-        sampler = _load_sampler(sampler_config)
+        plan = self.layer_plan(layers_config, timescale=timescale)
+        sampler = self._load_sampler(sampler_config)
         return MoveFormerPointStoreDataset(
             study_dir=self.study_dir,
             trajectories_path=self.trajectories_path,
@@ -487,8 +577,9 @@ class Study:
         self,
         *,
         split: str = "train",
-        layers_config: str | Path = "configs/layers/all.yaml",
-        sampler_config: str | Path | SamplerConfig = "configs/samplers/issf_defaults.yaml",
+        layers_config: str | Path | None = None,
+        sampler_config: str | Path | SamplerConfig | None = None,
+        timescale: str = "1h",
         normalize: bool = True,
         subset_env_layers: list[str] | None = None,
         subset_band_ids: list[str] | None = None,
@@ -498,8 +589,8 @@ class Study:
     ):
         from movebench.datasets.ssf import iSSFDataset
 
-        plan = self.layer_plan(layers_config)
-        sampler = _load_sampler(sampler_config)
+        plan = self.layer_plan(layers_config, timescale=timescale)
+        sampler = self._load_sampler(sampler_config)
         return iSSFDataset(
             study_dir=self.study_dir,
             trajectories_path=self.trajectories_path,
@@ -523,6 +614,7 @@ class Study:
         split: str = "train",
         skip_existing: bool = True,
     ) -> dict:
+        self._require_editable()
         from movebench.features.normalization import compute_points_normalization_stats
 
         if from_ != "points":
@@ -530,7 +622,7 @@ class Study:
                 f"Unsupported from_={from_!r}. Only 'points' is implemented."
             )
         plan = self.layer_plan(layers_config)
-        sampler = _load_sampler(sampler_config)
+        sampler = self._load_sampler(sampler_config)
         return compute_points_normalization_stats(
             study_dir=self.study_dir,
             plan=plan,
