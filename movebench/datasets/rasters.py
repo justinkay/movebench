@@ -33,6 +33,7 @@ class PreparedRasters:
                 splits=list(self.inputs["selected_splits"]),
                 catalog=self.inputs["catalog"],
                 output_hw=self.output_hw,
+                prepared_timescale=self.inputs.get("prepared_timescale"),
             )
             self.pixel_size_m = float(self.datasets["train"].pixel_size_m)
             self.cache = AlphaEarthGPUCache(self.inputs["catalog"], device)

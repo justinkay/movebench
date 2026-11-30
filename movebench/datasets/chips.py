@@ -43,6 +43,7 @@ from movebench.trajectories import (
     canonicalize_split_key,
     fit_interval_step_support,
     load_trajectories_csv,
+    read_prepared_steps,
     select_step_starts_with_support,
 )
 
@@ -97,6 +98,7 @@ class ChipDataset(Dataset):
         normalize: bool = True,
         mode: Literal["points", "steps"] = "points",
         selected_splits: list[str] | None = None,
+        prepared_timescale: str | None = None,
         registry: LayerRegistry = REGISTRY,
     ) -> None:
         self.study_dir = Path(study_dir)
@@ -173,33 +175,39 @@ class ChipDataset(Dataset):
                     "ChipDataset(mode='steps') requires output_hw >= (2,2) to define a pixel size. "
                     f"Got output_hw={self.output_hw}."
                 )
-            df_train = df_all[df_all[SET_COL] == "train"].copy()
-            if len(df_train) == 0:
-                raise ValueError(
-                    "ChipDataset(mode='steps') requires a non-empty train split in trajectories.csv to define a "
-                    "deterministic chip extent. "
-                    f"Found no rows for set='train' in {self.trajectories_path}."
+            if prepared_timescale is not None:
+                steps, support, _ = read_prepared_steps(
+                    self.study_dir, timescale=prepared_timescale, splits=[self.split]
                 )
-            support = fit_interval_step_support(
-                df_train,
-                step_time_s=int(self.plan.step_spec.step_time_s),
-                gap_q=float(self.plan.step_spec.gap_q),
-                step_q=float(self.plan.step_spec.step_q),
-                max_step_q=float(self.plan.step_spec.max_step_q),
-                step_multiplier=float(self.plan.step_spec.step_multiplier),
-            )
+            else:
+                print('No prepared step files supplied to ChipDataset. Generating steps dynamically.')
+                df_train = df_all[df_all[SET_COL] == "train"].copy()
+                if len(df_train) == 0:
+                    raise ValueError(
+                        "ChipDataset(mode='steps') requires a non-empty train split in trajectories.csv to define a "
+                        "deterministic chip extent. "
+                        f"Found no rows for set='train' in {self.trajectories_path}."
+                    )
+                support = fit_interval_step_support(
+                    df_train,
+                    step_time_s=int(self.plan.step_spec.step_time_s),
+                    gap_q=float(self.plan.step_spec.gap_q),
+                    step_q=float(self.plan.step_spec.step_q),
+                    max_step_q=float(self.plan.step_spec.max_step_q),
+                    step_multiplier=float(self.plan.step_spec.step_multiplier),
+                )
 
-            steps_source_df = split_df
-            if self.selected_splits:
-                steps_source_df = df_all[
-                    df_all[SET_COL].isin(self.selected_splits)
-                ].copy()
-            steps = select_step_starts_with_support(
-                steps_source_df,
-                step_time_s=int(self.plan.step_spec.step_time_s),
-                gap_q=float(self.plan.step_spec.gap_q),
-                support=support,
-            )
+                steps_source_df = split_df
+                if self.selected_splits:
+                    steps_source_df = df_all[
+                        df_all[SET_COL].isin(self.selected_splits)
+                    ].copy()
+                steps = select_step_starts_with_support(
+                    steps_source_df,
+                    step_time_s=int(self.plan.step_spec.step_time_s),
+                    gap_q=float(self.plan.step_spec.gap_q),
+                    support=support,
+                )
             steps = steps[steps[SET_COL] == self.split].reset_index(drop=True).copy()
             if len(steps) == 0:
                 raise ValueError(
@@ -652,6 +660,7 @@ def grid_dataset(
         output_hw=data.metadata["output_hw"],
         normalize=include_env,
         mode="steps",
+        prepared_timescale=data.inputs.get("prepared_timescale"),
         selected_splits=selected_splits_from_manifest(
             data.inputs["point_stores"][data.split_key]["manifest"]
         ),

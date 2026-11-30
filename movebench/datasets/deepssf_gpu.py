@@ -25,6 +25,7 @@ from movebench.trajectories import (
     SET_COL,
     fit_interval_step_support,
     load_trajectories_csv,
+    read_prepared_steps,
     select_step_starts_with_support,
 )
 
@@ -904,31 +905,38 @@ def build_deepssf_gpu_datasets(
     splits: list[str],
     catalog: AlphaEarthCatalog,
     output_hw: tuple[int, int],
+    prepared_timescale: str | None = None,
 ) -> dict[str, DeepSSFGPUMetadataDataset]:
     height, width = (int(value) for value in output_hw)
     if height != width or height < 2:
         raise ValueError(
             f"DeepSSF GPU datasets require square output_hw >= 2; got {output_hw}"
         )
-    df = load_trajectories_csv(trajectories_path)
-    train_df = df[df[SET_COL] == "train"].copy()
-    if len(train_df) == 0:
-        raise ValueError("DeepSSF GPU datasets require a non-empty train split")
-    support = fit_interval_step_support(
-        train_df,
-        step_time_s=int(plan.step_spec.step_time_s),
-        gap_q=float(plan.step_spec.gap_q),
-        step_q=float(plan.step_spec.step_q),
-        max_step_q=float(plan.step_spec.max_step_q),
-        step_multiplier=float(plan.step_spec.step_multiplier),
-    )
-    selected = df[df[SET_COL].isin(splits)].copy()
-    steps = select_step_starts_with_support(
-        selected,
-        step_time_s=int(plan.step_spec.step_time_s),
-        gap_q=float(plan.step_spec.gap_q),
-        support=support,
-    )
+    if prepared_timescale is not None:
+        steps, support, _ = read_prepared_steps(
+            Path(trajectories_path).parent, timescale=prepared_timescale, splits=splits
+        )
+    else:
+        print('No prepared step files supplied to DeepSSF Dataset. Generating steps dynamically.')
+        df = load_trajectories_csv(trajectories_path)
+        train_df = df[df[SET_COL] == "train"].copy()
+        if len(train_df) == 0:
+            raise ValueError("DeepSSF GPU datasets require a non-empty train split")
+        support = fit_interval_step_support(
+            train_df,
+            step_time_s=int(plan.step_spec.step_time_s),
+            gap_q=float(plan.step_spec.gap_q),
+            step_q=float(plan.step_spec.step_q),
+            max_step_q=float(plan.step_spec.max_step_q),
+            step_multiplier=float(plan.step_spec.step_multiplier),
+        )
+        selected = df[df[SET_COL].isin(splits)].copy()
+        steps = select_step_starts_with_support(
+            selected,
+            step_time_s=int(plan.step_spec.step_time_s),
+            gap_q=float(plan.step_spec.gap_q),
+            support=support,
+        )
     datasets: dict[str, DeepSSFGPUMetadataDataset] = {}
     for split in splits:
         split_steps = steps[steps[SET_COL] == str(split)].reset_index(drop=True)

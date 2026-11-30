@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader
 
 import movebench.ssf_grid as ssf_grid
 from movebench.datasets.chips import grid_dataset
-from movebench.datasets.points import training_steps
+from movebench.datasets.points import training_sampler
 from movebench.datasets.ssf import (
     candidate_dataset,
     candidate_eval_loader,
@@ -368,12 +368,7 @@ class ISSFMethod:
 
     def predict(self, data):
         if self.sampler_state_ is None:
-            _support, steps = training_steps(self.train_)
-            self.sampler_state_ = ssf_grid._replay_sampler_state(
-                train_manifest=self.train_.inputs["point_stores"]["train"]["manifest"],
-                step_lengths_m=steps["step_length_m"].to_numpy(),
-                turn_angles_rad=steps["turn_angle_rad"].to_numpy(),
-            )
+            self.sampler_state_ = training_sampler(self.train_)
         dataset = self._dataset(data)
         return ssf_grid.build_ssf_grid_artifact(
             grid_dataset=grid_dataset(data, plan=dataset.plan, include_env=True),

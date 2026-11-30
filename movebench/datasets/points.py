@@ -3,14 +3,15 @@ from __future__ import annotations
 import csv
 import math
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 
 import numpy as np
 import pandas as pd
 import torch
 
 from movebench.datasets.types import DataSplit
-from movebench.features.points import PointStoreReader
+from movebench.features.points import PointStoreReader, restore_sampler_state
+from movebench.ssf_grid import _replay_sampler_state
 from movebench.trajectories import (
     INDIVIDUAL_COL,
     LAT_COL,
@@ -22,6 +23,7 @@ from movebench.trajectories import (
     fit_train_step_support,
     geodesic_distance_m,
     load_trajectories_csv,
+    read_prepared_steps,
 )
 
 
@@ -118,4 +120,19 @@ def training_steps(train: DataSplit) -> tuple[IntervalStepSupport, pd.DataFrame]
     return fit_train_step_support(
         load_trajectories_csv(train.inputs["trajectories_path"]),
         step_spec=train.inputs["plan"].step_spec,
+    )
+
+
+def training_sampler(train: DataSplit) -> dict[str, Any]:
+    timescale = train.inputs.get("prepared_timescale")
+    if timescale is not None:
+        _, _, preparation = read_prepared_steps(
+            train.inputs["study_dir"], timescale=timescale
+        )
+        return restore_sampler_state(preparation["sampler"])
+    _, steps = training_steps(train)
+    return _replay_sampler_state(
+        train_manifest=train.inputs["point_stores"]["train"]["manifest"],
+        step_lengths_m=steps["step_length_m"].to_numpy(),
+        turn_angles_rad=steps["turn_angle_rad"].to_numpy(),
     )

@@ -7,7 +7,7 @@ from pathlib import Path
 from movebench import paths
 from movebench.features.config import SamplerConfig, load_sampler_config
 from movebench.layers import REGISTRY
-from movebench.layers.config import load_layers_config
+from movebench.layers.config import _format_slug_duration, load_layers_config
 from movebench.layers.plan import LayerPlan
 from movebench.release import LATEST_RELEASE, load_release
 from movebench.trajectories import (
@@ -514,6 +514,11 @@ class Study:
             output_hw=output_hw,
             normalize=normalize,
             selected_splits=selected_splits,
+            prepared_timescale=(
+                _format_slug_duration(plan.step_spec.step_time_s)
+                if self.release is not None and mode == "steps"
+                else None
+            ),
         )
 
     def deepssf_dataset(

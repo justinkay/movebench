@@ -4,7 +4,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import pandas as pd
 import torch
 
 from movebench.bench import run
@@ -21,7 +20,7 @@ class MethodInterfaceTest(unittest.TestCase):
             moveformer.SharedMoveFormerScorer,
         )
         with (
-            patch.object(baselines, "training_steps") as steps,
+            patch.object(baselines, "training_sampler") as sampler,
             patch.object(ssf, "candidate_dataset") as candidates,
             patch.object(deepssf, "PreparedRasters") as rasters,
             patch.object(moveformer, "sequence_dataset") as sequences,
@@ -39,7 +38,7 @@ class MethodInterfaceTest(unittest.TestCase):
                     self.assertEqual(method.seed, 7)
                     self.assertFalse(hasattr(method, "model_"))
             torch.testing.assert_close(torch.random.get_rng_state(), state)
-        for operation in (steps, candidates, rasters, sequences, cuda):
+        for operation in (sampler, candidates, rasters, sequences, cuda):
             operation.assert_not_called()
 
     def test_random_walk_prepares_distribution_once_for_multiple_predictions(self):
@@ -48,10 +47,7 @@ class MethodInterfaceTest(unittest.TestCase):
         }})
         state = {"num_candidates": 10}
         with (
-            patch.object(baselines, "training_steps", return_value=(None, pd.DataFrame({
-                "step_length_m": [1.], "turn_angle_rad": [0.],
-            }))) as steps,
-            patch.object(baselines.ssf_grid, "_replay_sampler_state", return_value=state) as replay,
+            patch.object(baselines, "training_sampler", return_value=state) as sampler,
             patch.object(baselines, "grid_dataset") as grid,
             patch.object(baselines.ssf_grid, "build_ssf_grid_artifact", return_value={}) as predict,
         ):
@@ -59,8 +55,7 @@ class MethodInterfaceTest(unittest.TestCase):
             self.assertIs(method.fit(data, None, work_dir=Path("unused")), method)
             for split in ("test_temporal", "test_individual"):
                 method.predict(DataSplit(split, data.metadata, data.inputs))
-        steps.assert_called_once_with(data)
-        replay.assert_called_once()
+        sampler.assert_called_once_with(data)
         self.assertEqual(grid.call_count, 2)
         for call in grid.call_args_list:
             self.assertFalse(call.kwargs["include_env"])
@@ -81,10 +76,7 @@ class MethodInterfaceTest(unittest.TestCase):
                 "completed_steps": 2, "best_step": 1,
                 "train_metrics": {}, "eval_metrics": {},
             }),
-            patch.object(ssf, "training_steps", return_value=(None, pd.DataFrame({
-                "step_length_m": [1.], "turn_angle_rad": [0.],
-            }))) as steps,
-            patch.object(ssf.ssf_grid, "_replay_sampler_state", return_value={}) as replay,
+            patch.object(ssf, "training_sampler", return_value={}) as sampler,
             patch.object(ssf, "grid_dataset"),
             patch.object(ssf.ssf_grid, "build_ssf_grid_artifact", return_value={}),
         ):
@@ -94,13 +86,12 @@ class MethodInterfaceTest(unittest.TestCase):
             })
             method.fit(train, validation, work_dir=Path(directory))
             sharing.assert_called_once_with("file_system")
-            steps.assert_not_called()
+            sampler.assert_not_called()
             self.assertFalse(hasattr(method, "runtime_"))
             method.predict(validation)
             method.predict(validation)
         self.assertEqual(candidates.call_count, 2)
-        steps.assert_called_once_with(train)
-        replay.assert_called_once()
+        sampler.assert_called_once_with(train)
 
     def test_runner_owns_saved_predictions_and_reuses_valid_files(self):
         validation = DataSplit("test_temporal", {}, {})

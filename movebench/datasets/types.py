@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, Mapping, TypedDict
+from typing import TYPE_CHECKING, Literal, Mapping, NotRequired, TypedDict
 
 if TYPE_CHECKING:
     from movebench.datasets.deepssf_gpu import AlphaEarthCatalog
@@ -33,6 +33,7 @@ class PointInputs(TypedDict):
     sampler: SamplerConfig
     normalization_stats_path: Path | None
     point_stores: Mapping[str, PointStoreInput]
+    prepared_timescale: NotRequired[str]
 
 
 class WDSInputs(TypedDict):
@@ -50,6 +51,7 @@ class GPUInputs(TypedDict):
     catalog: AlphaEarthCatalog
     channel_indices: list[int]
     selected_splits: tuple[str, ...]
+    prepared_timescale: NotRequired[str]
 
 
 class SplitMetadata(TypedDict):

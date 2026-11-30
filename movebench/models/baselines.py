@@ -6,7 +6,7 @@ import torch
 
 import movebench.ssf_grid as ssf_grid
 from movebench.datasets.chips import grid_dataset
-from movebench.datasets.points import point_context, training_steps
+from movebench.datasets.points import point_context, training_sampler
 from movebench.geometry import LOCAL_GEOMETRY
 
 
@@ -58,13 +58,8 @@ class RandomWalk:
         self.seed = int(seed)
 
     def fit(self, train, validation, *, work_dir, restore_from=None):
-        _support, steps = training_steps(train)
         self.plan_ = train.inputs["plan"]
-        self.sampler_state_ = ssf_grid._replay_sampler_state(
-            train_manifest=train.inputs["point_stores"]["train"]["manifest"],
-            step_lengths_m=steps["step_length_m"].to_numpy(),
-            turn_angles_rad=steps["turn_angle_rad"].to_numpy(),
-        )
+        self.sampler_state_ = training_sampler(train)
         return self
 
     def predict(self, data):
