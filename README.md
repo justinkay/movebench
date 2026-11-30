@@ -15,95 +15,146 @@ conda activate movebench
 pip install -e .
 ```
 
+Use `pip install .` instead for a regular installation. Reading a downloaded
+release uses the settings stored with its data; it does not require this checkout.
+The experiment files and optional configuration examples below are in the repository.
+
 ## Quickstart
 
-As a quickstart, let's prepare data and train models for some white storks! 𓅮  We will use a sample from [this study](https://link.springer.com/article/10.1186/s40462-022-00328-3).
+The `1.0.0` release files are still being prepared. The versioned download commands
+below will work once those files have been published.
 
-### CLI Version
+This example uses white storks from [this study](https://link.springer.com/article/10.1186/s40462-022-00328-3),
+with 12-hour movement steps and two environmental layers: vegetation greenness
+(NDVI) and elevation (DEM).
 
-**1. Download:** We will use just the `lite` set of covariates (NDVI and DEM) to quickly get up and running. Use the MoveBench CLI to download:
-
-```bash
-movebench download --studies Accio_967b7813_raw_merged --layers-config configs/layers/lite_12h_12h.yaml --n-workers 4 
-```
-
-**2. Extract point features:** To quickly train SSFs, we will precompute all observed and candidate point features.
+**1. Choose a data directory and download the prepared data:**
 
 ```bash
-movebench extract --layers-config configs/layers/lite_12h_12h.yaml --sampler-config configs/samplers/issf_defaults.yaml --studies Accio_967b7813_raw_merged
+export MOVEBENCH_DATA_ROOT="$PWD/movebench-data"
+
+movebench download points --release 1.0.0 \
+  --studies Accio_967b7813_raw_merged --timescales 12h --layers ndvi dem
+
+movebench download rasters --release 1.0.0 \
+  --studies Accio_967b7813_raw_merged --timescales 12h --layers ndvi dem
 ```
 
-**3. Pack deepSSF shards (Optional):** If you would like to train a deepSSF model as part of this quickstart, pack WebDataset shards:
+Point data contain environmental values at observed and candidate locations for
+training. Rasters contain the surrounding environmental maps used when predicting
+over a grid. Both commands also download the study's observations, saved movement
+steps, and release settings. You do not need to extract point features yourself.
+
+**2. Save this as `quickstart_experiment.py`:**
+
+```python
+EXPERIMENT = {
+    "name": "quickstart",
+    "release": "1.0.0",
+    "studies": ["Accio_967b7813_raw_merged"],
+    "timescales": ["12h"],
+    "covariate_sets": ["lite"],
+    "methods": ["baseline_nomove", "issf_linear"],
+}
+```
+
+The `lite` setting selects NDVI and DEM for this study. This experiment compares a
+model that predicts no movement with a linear integrated step-selection model
+(iSSF), which scores possible next locations.
+
+**3. Train and evaluate:**
 
 ```bash
-movebench pack --studies Accio_967b7813_raw_merged --timescales 12h --layers-config configs/layers/lite_12h_12h.yaml
+movebench bench run quickstart_experiment.py
 ```
 
-**4. Install MoveFormer dependencies (Optional):** If you would like to train a MoveFormer model as part of this quickstart, install its dependencies:
+To also use deepSSF, first pack the downloaded rasters into the training files it
+reads. Run this from the repository, then add `"deepssf"` to the experiment's
+`methods` list:
+
+```bash
+movebench pack --release 1.0.0 --studies Accio_967b7813_raw_merged \
+  --timescales 12h --layers-config configs/layers/lite_12h_12h.yaml
+```
+
+For MoveFormer, install its additional dependencies from the repository and add
+`"moveformer_perstudy"` to `methods`:
 
 ```bash
 pip install -e '.[moveformer]'
 ```
 
-**5. Train models!**
+DeepSSF and MoveFormer training is much faster with a GPU.
 
-```bash
-movebench bench run experiments/lite.py --studies Accio_967b7813_raw_merged
+### Reading the same data in Python
+
+With `MOVEBENCH_DATA_ROOT` still set, load the downloaded point data like this:
+
+```python
+from movebench import Study
+
+study = Study("Accio_967b7813_raw_merged", release="1.0.0")
+dataset = study.issf_dataset(
+    timescale="12h", split="train", subset_env_layers=["landsat_ndvi", "dem"],
+)
+batch = dataset.load_batch([0])
 ```
 
-Note that the deep learning models (deepSSF and MoveFormer) will take much longer to train unless you have a GPU.
+You can pass `data_root="/path/to/data"` to `Study` instead of setting the
+environment variable. Files for this release are stored under
+`<data_root>/releases/1.0.0/`.
 
-**6. Visualize results (Optional):**
+## Selecting downloads
 
-If you would like to visualize prediction results from your trained models, first install visualization dependencies:
+Choose the kind of data you need:
 
-```bash
-pip install -e '.[plotting]'
-```
+- `download trajectories`: observations and the saved movement steps used by the release.
+- `download points`: prepared environmental values at observed and candidate locations.
+- `download rasters`: environmental maps, including source layers needed to calculate derived layers such as slope.
 
-Use [quickstart.ipynb](notebooks/quickstart.ipynb) to visualize outputs.
+The saved movement steps keep the training and test examples fixed for a release,
+even when the code used to prepare future releases changes.
 
-
-### Notebook version
-
-A walkthrough of the same steps using the MoveBench Python API instead of the CLI can be found in [quickstart.ipynb](notebooks/quickstart.ipynb). 
-
-In order for the visualizations in the notebook to work, first install visualization dependencies:
+For example, download only observations and saved steps for MoveBench-Mini:
 
 ```bash
-pip install -e '.[plotting]'
+movebench download trajectories --release 1.0.0 --studies mini
 ```
 
-There are known issues with OpenMP during deepSSF training in the notebook workflow on some platforms; if you run into issues, the easiest workaround is to use the CLI workflow for training.
-
-
-
-
-## Full downloads
-
-Use `movebench download` to download published MoveBench studies.
-
-**Download all covariates for all studies.** This is massive (7 TB) and will take a very long time to transfer. Consider downloading a smaller subset (detailed below):
+For points and rasters, you can also select prediction intervals, training or test
+groups, and environmental layers:
 
 ```bash
-movebench download --studies all
+movebench download points --release 1.0.0 --studies mini \
+  --timescales 12h 1d --splits test_temporal --layers ndvi dem
 ```
 
-Alternatively, you can use `--studies mini` to download the MoveBench-Mini set (10 studies, ~500GB for all covariates), or a comma separated list of named studies (e.g., in the quickstart, we used `--studies Accio_967b7813_raw_merged`). You can find the full list of named studies and how large they are with the full covariate set [here](https://data.csail.mit.edu/movebench/index.html).
+Use `--studies all`, a named set such as `mini`, or space-separated study IDs.
+The [archive listing](https://data.csail.mit.edu/movebench/index.html) shows study
+names and the sizes of the original raster ZIPs.
+Intervals in v1 are `1h`, `12h`, `1d`, and `7d`; a study may not support all of them.
+The groups are `train`, `test_temporal`, and `test_individual`. Layer names come
+from the release settings; `ndvi` is also accepted for `landsat_ndvi`.
+Omitting a selection downloads all available items in that category. The
+`trajectories` command accepts study selection only and includes all saved steps.
 
+Point and raster downloads include the observations, saved steps, settings, and
+training statistics needed to use the selection. A test-only point download does
+not need training arrays. Repeating a command skips unchanged files; selecting
+another layer adds it to the same installed release.
 
-**To download a subset of covaraites, use layer configs:** This is useful for smaller workflows. You can find some examples in [configs/layers](configs/layers/). Any subset of the full published set in MoveBench can be downloaded directly from the archive. For example, to fetch only the 12h `lite` covariates for the quickstart study:
-
-```bash
-movebench download \
-  --studies Accio_967b7813_raw_merged \
-  --layers-config configs/layers/lite_12h_12h.yaml \
-  --n-workers 4
-```
+All commands accept `--data-root /path/to/data` instead of the environment
+variable, and `--n-workers 4` to use four download workers. Downloading all raster
+layers for all studies takes several terabytes; start with a selection if you do
+not need the whole dataset.
 
 ## Starting from Movebank CSVs
 
 You can also start from the full MoveBench CSV bundle [here](https://drive.google.com/file/d/1kh-6EcgCx_ds_RBK9tJfKw5cbTaD6m8Y/view?usp=sharing) or from your own Movebank-formatted CSVs.
+
+Ingestion writes unversioned studies under `<data_root>/studies/`. The following
+preparation commands are for your own data or changes you make in a source checkout.
+Published releases already contain their prepared movement steps and point data.
 
 **Ingest one CSV:**
 
@@ -119,7 +170,8 @@ movebench ingest /path/to/movebench_csvs
 
 ## Downloading with GEE
 
-If you want to download rasters for your own study, or download different rasters for the MoveBench studies, or for some other reason want to use Google Earth Engine to perform downloads, use `movebench download gee`. You will first need to the optional GEE dependencies and authenticate with your Google Earth Engine account:
+To download rasters for your own data through Google Earth Engine, install the
+optional dependencies and authenticate with your Google Earth Engine account:
 
 ```bash
 pip install -e '.[gee]'
@@ -129,8 +181,9 @@ pip install -e '.[gee]'
 earthengine authenticate --auth_mode=notebook
 ```
 
-`movebench download gee` works on local studies that already exist under `data/rasters/studies`, whether they came from `movebench ingest` or from the public ZIP workflow.
-
+`movebench download gee` and `movebench extract` use unversioned studies by default.
+Pass `--release 1.1-dev` to edit an existing draft instead. Its `release.yaml` must
+have `status: draft`; these commands reject final releases.
 
 To define a custom layer set, start from one of the YAMLs in `configs/layers/`, copy it, and edit the `raster_params`, `layers`, and `chip_groups` sections. `configs/layers/all.yaml` is a good general starting point, and `configs/layers/lite_12h_12h.yaml` is a minimal example. Then pass the new file to `movebench download gee`:
 
@@ -157,28 +210,37 @@ You can repeat `--layers-config` to prepare multiple layer sets.
 WebDataset shards:
 
 ```bash
-movebench pack --studies my_study --timescales 12h --layers-config configs/layers/my_layers.yaml
+movebench pack --unversioned --studies my_study --timescales 12h --layers-config configs/layers/my_layers.yaml
 ```
 
-For the built-in benchmark timescales, you can omit `--layers-config` and pack directly from the defaults:
+For a published release, download the desired rasters first. Omit
+`--layers-config` to pack all layers using that release's saved settings:
 
 ```bash
-movebench pack --studies mini --timescales 1h 12h 1d 7d
+movebench pack --release 1.0.0 --studies mini --timescales 1h 12h 1d 7d
 ```
 
-**Run experiments:** Experiment definitions live in [experiments](experiments/). For example, to run the full benchmark on the `mini` set:
+**Run experiments:** Experiment definitions live in [experiments](experiments/).
+The full benchmark needs data for all its selected intervals and layers; the
+quickstart downloads only a subset. Once those data are available, run it on the
+`mini` set with:
 
 ```bash
-movebench bench run experiments/main_results.py --studies mini
+movebench bench run experiments/main_results.py --release 1.0.0 --studies mini
 ```
+
+Set `release` and optionally `data_root` in the experiment file, or override them
+with `--release` and `--data-root`. Use `--unversioned` for studies you ingested
+outside a release. Use the same selection when running reports or figures so they
+read the matching data and results.
 
 Other provided experiment definitions include `experiments/baselines.py` and `experiments/covariate_comparison.py`.
 
 Shared MoveFormer uses one model trained on several studies. Train that model first, then use the second command to make predictions and calculate benchmark scores:
 
 ```bash
-movebench bench run experiments/moveformer_full_trainonly.py --studies mini
-movebench bench run experiments/main_results.py --studies mini --methods moveformer_full_predictonly
+movebench bench run experiments/moveformer_full_trainonly.py --release 1.0.0 --studies mini
+movebench bench run experiments/main_results.py --release 1.0.0 --studies mini --methods moveformer_full_predictonly
 ```
 
 Wait for training to finish before running prediction. The prediction command only loads an already trained model; it cannot start training for you. The shared MoveFormer results in `main_results.py` also need this training step.
@@ -199,10 +261,10 @@ If training stopped after saving the model but before writing its summary, repea
 **Inspect benchmark state (Optional):**
 
 ```bash
-movebench bench plan experiments/main_results.py --studies mini
-movebench bench summary --studies mini
-movebench bench status --studies mini
-movebench bench report
+movebench bench plan experiments/main_results.py --release 1.0.0 --studies mini
+movebench bench summary --release 1.0.0 --studies mini
+movebench bench status --release 1.0.0 --studies mini
+movebench bench report --release 1.0.0
 ```
 
 
@@ -223,12 +285,14 @@ movebench slurm extract \
   --slurm-config path/to/slurm.yaml
 
 movebench slurm pack \
+  --release 1.0.0 \
   --studies mini \
   --timescales 1h 12h 1d 7d \
   --slurm-config path/to/slurm.yaml
 
 movebench slurm bench run \
   experiments/main_results.py \
+  --release 1.0.0 \
   --studies mini \
   --max-cpu-jobs 32 \
   --max-gpu-jobs 32 \
@@ -239,6 +303,7 @@ Shared MoveFormer also needs two separate commands on Slurm. Submit training fir
 
 ```bash
 movebench slurm bench run experiments/moveformer_full_trainonly.py \
+  --release 1.0.0 \
   --studies mini \
   --slurm-config path/to/slurm.yaml
 ```
@@ -247,6 +312,7 @@ Wait for the training job to finish, then submit prediction:
 
 ```bash
 movebench slurm bench run experiments/main_results.py --methods moveformer_full_predictonly \
+  --release 1.0.0 \
   --studies mini \
   --slurm-config path/to/slurm.yaml
 ```
@@ -268,6 +334,7 @@ If you have prepared the 12-hour point features, normalization statistics, and A
 
 ```bash
 python -m movebench.cli.main bench run examples/methods_experiment.py \
+  --release 1.0.0 \
   --studies Accio_967b7813_raw_merged
 ```
 

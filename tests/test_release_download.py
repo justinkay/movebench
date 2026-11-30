@@ -2,9 +2,13 @@ import csv
 import gzip
 import io
 import json
+import os
 import shutil
+import subprocess
+import sys
 import tarfile
 import tempfile
+import textwrap
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
@@ -239,6 +243,107 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.enterContext(patch("movebench.layers.download_zip.requests.Session", return_value=self.host))
         self.installed = self.destination / "releases/1.0.0/studies/land"
         self.options = {"release": "1.0.0", "studies": "mini", "data_root": self.destination}
+
+    def test_wheel_reads_release_outside_checkout_without_network(self):
+        for kind in ("points", "rasters"):
+            self.assertEqual(download_release(
+                **self.options, kind=kind, timescales="1h",
+                layers="ndvi,dem,hii",
+            ), 0, self.output.getvalue())
+
+        checkout = Path(__file__).resolve().parents[1]
+        source = self.root / "wheel-source"
+        source.mkdir()
+        for name in ("pyproject.toml", "README.md"):
+            shutil.copyfile(checkout / name, source / name)
+        shutil.copytree(checkout / "movebench", source / "movebench",
+                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        wheels = self.root / "wheels"
+        package = self.root / "package"
+        pip = [sys.executable, "-B", "-m", "pip", "--isolated", "--disable-pip-version-check"]
+        build = subprocess.run(
+            [*pip, "wheel", "--no-deps", "--no-build-isolation", "--no-index",
+             "--wheel-dir", str(wheels), str(source)],
+            cwd=self.root, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(build.returncode, 0, build.stdout + build.stderr)
+        install = subprocess.run(
+            [*pip, "install", "--no-deps", "--no-index", "--no-compile",
+             "--target", str(package), str(next(wheels.glob("*.whl")))],
+            cwd=self.root, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(install.returncode, 0, install.stdout + install.stderr)
+        self.assertFalse((package / "configs").exists())
+        self.assertFalse((self.root / "configs").exists())
+        experiment = self.root / "experiment.py"
+        experiment.write_text("EXPERIMENT = " + repr({
+            "name": "installed", "studies": "mini", "timescales": ["1h"],
+            "covariate_sets": ["lite"], "methods": ["baseline_nomove", "issf_linear"],
+            "release": "1.0.0", "data_root": str(self.destination),
+        }))
+        code = textwrap.dedent("""
+            import os
+            import runpy
+            import sys
+            from pathlib import Path
+
+            package, data, checkout, source = map(Path, sys.argv[1:])
+            sys.path.insert(0, str(package))
+
+            def check_access(event, args):
+                if event in {"socket.connect", "socket.getaddrinfo"}:
+                    raise AssertionError("Network access is forbidden")
+                if event == "open" and isinstance(args[0], (str, bytes, os.PathLike)):
+                    path = Path(os.fsdecode(args[0])).absolute()
+                    if path.is_relative_to(checkout) or path.is_relative_to(source):
+                        raise AssertionError(f"Read outside the installed package: {path}")
+
+            sys.addaudithook(check_access)
+            sys.modules["ee"] = None
+
+            import movebench
+            import numpy as np
+            import pandas as pd
+            import torch
+            from movebench import Study
+            from movebench.bench import planning
+            from movebench.bench.moveformer_taxa import moveformer_taxon_for_study
+            from movebench.trajectories import read_prepared_steps
+
+            assert Path(movebench.__file__).is_relative_to(package)
+            study = Study("land", release="1.0.0", data_root=data)
+            steps, _, _ = read_prepared_steps(study.study_dir, timescale="1h")
+            assert steps["point_id_start"].tolist() == [1, 2, 3]
+            dataset = study.issf_dataset(split="test_temporal", subset_env_layers=["dem"])
+            env, valid = dataset.reader.load_env_valid_rows(band_ids=["dem.elevation"], row_idxs=[0])
+            torch.testing.assert_close(env, torch.full((1, 1, 2), 3.))
+            assert valid.all()
+            for layer in ("dem", "hii"):
+                raster = study.layer_io().load_layer(
+                    layer, bounds_latlon=(-.1, -.1, .1, .1), timestamp=pd.Timestamp("2021-01-01"),
+                )
+                np.testing.assert_array_equal(raster.array, np.ones_like(raster.array))
+            vector, _ = moveformer_taxon_for_study("Accio_967b7813_raw_merged")
+            assert vector.size > 0
+            runs = planning.expand_experiment(planning.load_experiment("experiment.py"))
+            assert len(runs) == 2, runs
+            assert all(run["release"] == "1.0.0" for run in runs)
+
+            sys.argv = ["movebench", "download", "points", "--help"]
+            try:
+                runpy.run_path(str(package / "bin/movebench"), run_name="__main__")
+            except SystemExit as exc:
+                assert exc.code == 0
+        """)
+        environment = {key: value for key, value in os.environ.items()
+                       if not key.startswith("MOVEBENCH_") and key != "SLURM_JOB_ID"}
+        result = subprocess.run(
+            [sys.executable, "-I", "-B", "-c", code, str(package), str(self.destination),
+             str(checkout), str(source)],
+            cwd=self.root, env=environment, capture_output=True, text=True, timeout=120,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("--timescales", result.stdout)
 
     def test_point_subsets_load_and_preserve_previously_installed_layers(self):
         options = {**self.options, "kind": "points", "timescales": "1h", "splits": "test-temporal"}
