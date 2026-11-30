@@ -25,10 +25,17 @@ _SLURM_DEFAULTS = {
 
 
 def _worker_args_for_job(
-    args: argparse.Namespace, study_id: str, timescale_key: str
+    args: argparse.Namespace, job: pack_runtime.PackJob
 ) -> list[str]:
-    worker_args = ["pack", "--studies", study_id, "--timescales", timescale_key]
-    for name, value in pack_options(args).items():
+    worker_args = ["pack", "--studies", job.study.study_id, "--timescales", job.timescale_key]
+    options = {
+        **pack_options(args), "release": job.study.release,
+        "data_root": str(job.study.data_root),
+        "layers_config": str(Path(job.timescale["layers_config"]).resolve()),
+    }
+    if job.study.release is None:
+        worker_args.append("--unversioned")
+    for name, value in options.items():
         flag = "--" + name.replace("_", "-")
         if name == "resume":
             worker_args.append("--resume" if value else "--no-resume")
@@ -57,7 +64,7 @@ def run(args: argparse.Namespace) -> int:
                 array_concurrency=int(args.max_concurrent_jobs),
                 log_path=Path(args.log_dir) / "pack.%A_%a.log",
                 tasks=tuple(
-                    {"worker_args": _worker_args_for_job(args, job.study.study_id, job.timescale_key)}
+                    {"worker_args": _worker_args_for_job(args, job)}
                     for job in jobs
                 ),
                 manifest_dir=Path(args.log_dir) / "manifests",

@@ -724,7 +724,9 @@ def write_report(
     refresh_metrics: bool = False,
     allow_metric_repair: bool = True,
 ) -> dict[str, object]:
-    expanded_experiments = bench_planning.expanded_checked_in_experiments()
+    expanded_experiments = bench_planning.expanded_checked_in_experiments(
+        data_selection=status_snapshot.get("data_selection")
+    )
     planned_runs = bench_results.planned_run_index(expanded_experiments)
     planner_blocked_runs = _planner_blocked_runs(expanded_experiments)
     latest_run_records = bench_run_state.load_run_records(

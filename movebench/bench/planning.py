@@ -8,8 +8,9 @@ import movebench.bench.artifacts as bench_artifacts
 import movebench.bench.config as bench_config
 import movebench.bench.run_state as bench_run_state
 import movebench.paths as paths
+import movebench.release as releases
 from movebench.datasets.deepssf_gpu import ALPHAEARTH_LAYER
-from movebench.study import _list_available_studies, resolve_study_selection
+from movebench.study import resolve_study_selection
 
 
 def _load_module_from_path(module_path: str | Path):
@@ -28,6 +29,8 @@ def _load_module_from_path(module_path: str | Path):
         raise RuntimeError(f"Failed to load module spec for {path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    if not hasattr(module, "EXPERIMENT"):
+        raise ValueError(f"Experiment module must export EXPERIMENT: {path}")
     return module, path.resolve()
 
 
@@ -35,9 +38,10 @@ def _resolve_studies(
     experiment: dict[str, object],
     studies_override: list[str] | None = None,
 ) -> list[str]:
-    if studies_override:
-        return resolve_study_selection(studies_override)
-    return resolve_study_selection(experiment.get("studies", "all"))
+    return resolve_study_selection(
+        studies_override or experiment.get("studies", "all"),
+        release=experiment["release"], data_root=experiment["data_root"],
+    )
 
 
 def _run_key(run_payload: dict[str, object]) -> str:
@@ -67,11 +71,13 @@ def _canonical_run_payload(run_payload: dict[str, object]) -> dict[str, object]:
     }
 
 
-def load_experiment(module_path: str) -> dict[str, object]:
+def load_experiment(
+    module_path: str, *, data_selection: dict[str, object] | None = None
+) -> dict[str, object]:
     module, path = _load_module_from_path(module_path)
-    if not hasattr(module, "EXPERIMENT"):
-        raise ValueError(f"Experiment module must export EXPERIMENT: {path}")
-    return bench_config.normalize_experiment(module.EXPERIMENT, source_path=path)
+    return bench_config.normalize_experiment(
+        {**module.EXPERIMENT, **(data_selection or {})}, source_path=path
+    )
 
 
 def checked_in_experiment_module_paths() -> list[str]:
@@ -110,6 +116,9 @@ def _expand_method_variants(
 
 _SHARED_STUDY_FIELDS = (
     "study_id",
+    "release",
+    "data_root",
+    "input_hash",
     "timescale",
     "step_time_s",
     "layers_config",
@@ -129,6 +138,8 @@ def _shared_group_signature(run_payload: dict[str, object]) -> str:
     payload = {
         key: run_payload.get(key)
         for key in (
+            "release",
+            "data_root",
             "timescale",
             "step_time_s",
             "covariate_set",
@@ -224,6 +235,8 @@ def _plan_shared_training_runs(
         "covariate_sets": list(experiment["covariate_sets"]),
         "methods": [str(training_method)],
         "deepssf_data": experiment["deepssf_data"],
+        "release": experiment["release"],
+        "data_root": experiment["data_root"],
     }
     variants = dict(experiment.get("method_variants", {})).get(str(score_method))
     if variants:
@@ -258,17 +271,21 @@ def expand_experiment(
     )
     experiment.clear()
     experiment.update(normalized)
+    selection = {key: experiment[key] for key in ("release", "data_root")}
 
     studies = _resolve_studies(experiment, studies_override)
     blocked: list[dict[str, object]] = []
     candidate_runs: list[dict[str, object]] = []
     blocked_shared_groups: set[tuple[str, str]] = set()
     local_readiness_map: dict[str, dict[str, object]] = {}
+    missing_studies: set[str] = set()
     deepssf_data = str(experiment["deepssf_data"])
 
     for study_id in studies:
         for timescale_key in experiment["timescales"]:
-            readiness_key = f"{study_id}:{timescale_key}"
+            readiness_key = bench_config.stable_payload([
+                experiment["release"], experiment["data_root"], study_id, timescale_key
+            ])
             if deepssf_data == "gpu":
                 readiness_key += ":gpu:points"
             readiness = None if readiness_map is None else readiness_map.get(readiness_key)
@@ -278,19 +295,35 @@ def expand_experiment(
                     str(timescale_key),
                     deepssf_data=deepssf_data,
                     needs_points=True,
+                    **selection,
                 )
                 if readiness_map is not None:
                     readiness_map[readiness_key] = readiness
             local_readiness_map[readiness_key] = readiness
+            if readiness.get("missing_study"):
+                missing_studies.add(study_id)
+                for covariate_set in experiment["covariate_sets"]:
+                    for method_key in experiment["methods"]:
+                        for variant in _expand_method_variants(
+                            experiment, method_key, bench_config.METHODS[method_key]
+                        ):
+                            blocked.append(_blocked_run(
+                                {"study_id": study_id, "timescale": timescale_key,
+                                 "covariate_set": covariate_set, "method": method_key},
+                                readiness["blocked_reasons"][0], variant["key"],
+                            ))
+                continue
             for covariate_set_key in experiment["covariate_sets"]:
                 band_ids = bench_config.resolve_covariate_band_ids(
                     str(timescale_key),
                     str(covariate_set_key),
                     study_id=study_id,
+                    **selection,
                 )
                 timescale = bench_config.resolve_timescale(
                     str(timescale_key),
                     study_id=study_id,
+                    **selection,
                 )
                 for method_key in experiment["methods"]:
                     method = bench_config.METHODS[str(method_key)]
@@ -301,6 +334,8 @@ def expand_experiment(
                     )
                     shared = str(method.get("run_scope", "study")) == "shared"
                     identity = {
+                        **selection,
+                        "input_hash": timescale.get("preparation", {}).get("input_hash"),
                         "study_id": study_id,
                         "timescale": str(timescale_key),
                         "covariate_set": str(covariate_set_key),
@@ -436,6 +471,11 @@ def expand_experiment(
     for candidate in candidate_runs:
         method = bench_config.METHODS[str(candidate["method"])]
         if str(method.get("run_scope", "study")) == "shared":
+            if missing_studies:
+                blocked.append(_blocked_run(
+                    candidate, f"Missing training studies: {', '.join(sorted(missing_studies))}"
+                ))
+                continue
             group_key = (
                 str(candidate["method"]),
                 _shared_group_signature(candidate),
@@ -451,7 +491,7 @@ def expand_experiment(
 
     if score_candidates:
         training_studies = (
-            resolve_study_selection(experiment["trained_on_studies"])
+            resolve_study_selection(experiment["trained_on_studies"], **selection)
             if "trained_on_studies" in experiment
             else list(studies)
         )
@@ -520,10 +560,20 @@ def expanded_checked_in_experiments(
     *,
     readiness_map: dict[str, dict[str, object]] | None = None,
     studies_override: list[str] | None = None,
+    data_selection: dict[str, object] | None = None,
+    experiments_override: list[str] | None = None,
 ) -> list[dict[str, object]]:
     expanded: list[dict[str, object]] = []
     for module_path in checked_in_experiment_module_paths():
-        experiment = load_experiment(module_path)
+        module, path = _load_module_from_path(module_path)
+        if (
+            experiments_override is not None
+            and str(module.EXPERIMENT.get("name", "")).strip() not in experiments_override
+        ):
+            continue
+        experiment = {
+            **module.EXPERIMENT, **(data_selection or {}), "source_path": str(path)
+        }
         runs = expand_experiment(
             experiment,
             studies_override=studies_override,
@@ -541,14 +591,28 @@ def expanded_checked_in_experiments(
 
 def _status_context(
     studies_override: list[str] | None = None,
+    *,
+    data_selection: dict[str, object] | None = None,
+    experiments_override: list[str] | None = None,
 ) -> tuple[dict[str, object], list[dict[str, object]]]:
-    studies = (
-        resolve_study_selection(studies_override)
-        if studies_override is not None
-        else _list_available_studies()
-    )
     study_entries: list[dict[str, object]] = []
     readiness_index: dict[str, dict[str, object]] = {}
+    expanded_experiments = expanded_checked_in_experiments(
+        readiness_map=readiness_index,
+        studies_override=studies_override,
+        data_selection=data_selection,
+        experiments_override=experiments_override,
+    )
+    selections = list(dict.fromkeys(
+        (item["experiment"]["release"], item["experiment"]["data_root"])
+        for item in expanded_experiments
+    ))
+    if not selections and experiments_override is None:
+        overrides = data_selection or {}
+        selections.append((
+            overrides.get("release", releases.LATEST_RELEASE),
+            str(paths.data_root(overrides.get("data_root")).resolve()),
+        ))
 
     ssf_ready_pairs = 0
     raster_ready_pairs = 0
@@ -556,30 +620,38 @@ def _status_context(
     blocked_pairs = 0
     blocked_studies = 0
 
-    for study_id in studies:
-        timescale_entries: list[dict[str, object]] = []
-        study_has_blocked_pair = False
-        for timescale_key in bench_config.TIMESCALES:
-            readiness = bench_artifacts._study_timescale_readiness(study_id, timescale_key)
-            readiness_index[f"{study_id}:{timescale_key}"] = readiness
-            timescale_entries.append(readiness)
-            if readiness["point_ready"]:
-                ssf_ready_pairs += 1
-            if readiness["raster_ready"]:
-                raster_ready_pairs += 1
-            if readiness["fully_runnable"]:
-                fully_runnable_pairs += 1
-            else:
-                blocked_pairs += 1
-                study_has_blocked_pair = True
-        if study_has_blocked_pair:
-            blocked_studies += 1
-        study_entries.append({"study_id": study_id, "timescales": timescale_entries})
-
-    expanded_experiments = expanded_checked_in_experiments(
-        readiness_map=readiness_index,
-        studies_override=studies_override,
-    )
+    for release, data_root in selections:
+        selection = {"release": release, "data_root": data_root}
+        studies = resolve_study_selection(studies_override, **selection)
+        timescales = bench_config.TIMESCALES
+        if release is not None:
+            _, definition = releases.load_release(release, data_root=data_root)
+            timescales = definition["timescales"]
+        for study_id in studies:
+            timescale_entries: list[dict[str, object]] = []
+            study_has_blocked_pair = False
+            for timescale_key in timescales:
+                readiness_key = bench_config.stable_payload([
+                    release, data_root, study_id, timescale_key
+                ])
+                readiness = readiness_index.get(readiness_key)
+                if readiness is None:
+                    readiness = bench_artifacts._study_timescale_readiness(
+                        study_id, timescale_key, **selection
+                    )
+                timescale_entries.append(readiness)
+                if readiness["point_ready"]:
+                    ssf_ready_pairs += 1
+                if readiness["raster_ready"]:
+                    raster_ready_pairs += 1
+                if readiness["fully_runnable"]:
+                    fully_runnable_pairs += 1
+                else:
+                    blocked_pairs += 1
+                    study_has_blocked_pair = True
+            if study_has_blocked_pair:
+                blocked_studies += 1
+            study_entries.append({**selection, "study_id": study_id, "timescales": timescale_entries})
     planned_keys: list[str] = []
     seen_planned_keys: set[str] = set()
     for expanded in expanded_experiments:
@@ -597,9 +669,10 @@ def _status_context(
     ]
 
     snapshot = {
+        "data_selection": dict(data_selection or {}),
         "counts": {
-            "studies": len(studies),
-            "study_timescale_pairs": len(studies) * len(bench_config.TIMESCALES),
+            "studies": len(study_entries),
+            "study_timescale_pairs": sum(len(study["timescales"]) for study in study_entries),
             "blocked_studies": blocked_studies,
             "ssf_ready_pairs": ssf_ready_pairs,
             "raster_ready_pairs": raster_ready_pairs,
@@ -616,6 +689,11 @@ def _status_context(
     return snapshot, expanded_experiments
 
 
-def status_snapshot(studies_override: list[str] | None = None) -> dict[str, object]:
-    snapshot, _expanded_experiments = _status_context(studies_override=studies_override)
+def status_snapshot(
+    studies_override: list[str] | None = None, *,
+    data_selection: dict[str, object] | None = None,
+) -> dict[str, object]:
+    snapshot, _expanded_experiments = _status_context(
+        studies_override=studies_override, data_selection=data_selection
+    )
     return snapshot

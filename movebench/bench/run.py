@@ -297,9 +297,10 @@ def resolve_pending_runs(
     methods: list[str] | None = None,
     max_runs: int | None = None,
     rerun: bool = False,
+    data_selection: dict[str, object] | None = None,
 ) -> dict[str, object]:
     print("Loading experiment")
-    experiment = bench_planning.load_experiment(experiment_module)
+    experiment = bench_planning.load_experiment(experiment_module, data_selection=data_selection)
     if methods is not None:
         experiment["methods"] = [str(method) for method in methods]
 
@@ -356,6 +357,7 @@ def run_experiment(
     methods: list[str] | None = None,
     max_runs: int | None = None,
     rerun: bool = False,
+    data_selection: dict[str, object] | None = None,
 ) -> dict[str, object]:
     resolved = resolve_pending_runs(
         experiment_module,
@@ -363,6 +365,7 @@ def run_experiment(
         methods=methods,
         max_runs=max_runs,
         rerun=rerun,
+        data_selection=data_selection,
     )
 
     executed_runs = 0

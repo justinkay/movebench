@@ -70,7 +70,7 @@ class ExtractionRepairTest(unittest.TestCase):
         self.assertEqual(merge_mock.call_count, 2)
 
     def test_readiness_accepts_any_available_heldout_store(self):
-        def point_state(_study_id, _timescale, split):
+        def point_state(_study_id, _timescale, split, **_selection):
             if split == "test_individual":
                 return {"available": False, "reason": "zero valid steps"}
             return {"available": True}

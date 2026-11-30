@@ -103,7 +103,7 @@ class DeepSSFGPUConfigTest(unittest.TestCase):
             "deepssf_data": "gpu",
         }
 
-        def point_state(_study_id, _timescale, split):
+        def point_state(_study_id, _timescale, split, **_selection):
             if split == "test_individual":
                 return {"available": False, "reason": "zero valid steps"}
             return {"available": True}

@@ -39,7 +39,9 @@ def run(args: argparse.Namespace) -> int:
         layers_configs=args.layers_configs,
         sampler_configs=args.sampler_configs,
     )
-    studies = resolve_study_selection(args.studies)
+    studies = resolve_study_selection(
+        args.studies, release=args.release, data_root=args.data_root
+    )
     splits = normalize_split_values(args.splits)
     any_failed = False
 
@@ -50,6 +52,8 @@ def run(args: argparse.Namespace) -> int:
                 study_id=str(study_id),
                 run=run,
                 n_workers=int(args.n_workers),
+                release=args.release,
+                data_root=args.data_root,
                 splits=splits,
                 skip_existing=not bool(args.no_skip_existing),
                 allow_known_download_failures=bool(
@@ -62,6 +66,8 @@ def run(args: argparse.Namespace) -> int:
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--release", default=None, help="Draft version; omitted means unversioned data.")
+    parser.add_argument("--data-root", default=None, help="Directory containing the study data.")
     parser.add_argument(
         "--layers-config",
         dest="layers_configs",

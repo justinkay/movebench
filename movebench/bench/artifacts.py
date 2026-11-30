@@ -45,8 +45,10 @@ from movebench.trajectories import (
 PREFERRED_EARLY_STOP_SPLITS = ["test_temporal", "test_individual"]
 
 
-def _study_split_keys(study_id: str) -> dict[str, list[str] | bool]:
-    inventory = Study(study_id).split_inventory()
+def _study_split_keys(
+    study_id: str, *, release: str | None = None, data_root: str | None = None
+) -> dict[str, list[str] | bool]:
+    inventory = Study(study_id, release=release, data_root=data_root).split_inventory()
     split_keys = [str(split) for split in inventory["split_keys"]]
     extras = [
         split
@@ -62,11 +64,16 @@ def _study_split_keys(study_id: str) -> dict[str, list[str] | bool]:
     }
 
 
-def _point_store_state(study_id: str, timescale_key: str, split: str) -> dict[str, object]:
+def _point_store_state(
+    study_id: str, timescale_key: str, split: str, *,
+    release: str | None = None, data_root: str | None = None,
+) -> dict[str, object]:
     split = canonicalize_split_key(split)
-    timescale = bench_config.resolve_timescale(timescale_key, study_id=study_id)
+    timescale = bench_config.resolve_timescale(
+        timescale_key, study_id=study_id, release=release, data_root=data_root
+    )
     manifest_path = point_store_manifest_path(
-        study_dir=paths.study_dir(study_id),
+        study_dir=paths.study_dir(study_id, release=release, root=data_root),
         split=str(split),
         rasters_hash=str(timescale["rasters_hash"]),
         sampler_hash=str(timescale["sampler_hash"]),
@@ -102,11 +109,21 @@ def _point_store_state(study_id: str, timescale_key: str, split: str) -> dict[st
 
 
 @lru_cache(maxsize=None)
-def _train_step_count(study_id: str, timescale_key: str) -> int:
-    timescale = bench_config.resolve_timescale(timescale_key, study_id=study_id)
+def _train_step_count(
+    study_id: str, timescale_key: str, *,
+    release: str | None = None, data_root: str | None = None,
+) -> int:
+    timescale = bench_config.resolve_timescale(
+        timescale_key, study_id=study_id, release=release, data_root=data_root
+    )
+    if release is not None:
+        record = timescale["preparation"]
+        if record["status"] == "unsupported":
+            return 0
+        return int(record["split_counts"].get("train", 0))
     step_spec = timescale["plan"].step_spec
     trajectories = load_trajectories_csv(
-        paths.study_dir(study_id) / "trajectories.csv"
+        paths.study_dir(study_id, root=data_root) / "trajectories.csv"
     )
     train = trajectories[trajectories[SET_COL] == "train"].copy()
     try:
@@ -132,14 +149,22 @@ def _train_step_count(study_id: str, timescale_key: str) -> int:
     )
 
 
-def _deepssf_cache_state(study_id: str, timescale_key: str, split: str) -> dict[str, object]:
+def _deepssf_cache_state(
+    study_id: str, timescale_key: str, split: str, *,
+    release: str | None = None, data_root: str | None = None,
+) -> dict[str, object]:
     split = canonicalize_split_key(split)
     cache_hash = bench_config.deepssf_cache_hash_for_split(
         timescale_key,
         split,
         study_id=study_id,
+        release=release,
+        data_root=data_root,
     )
-    cache_dir = paths.study_dir(study_id) / "cache" / "deepssf_wds" / str(split) / str(cache_hash)
+    cache_dir = (
+        paths.study_dir(study_id, release=release, root=data_root)
+        / "cache" / "deepssf_wds" / str(split) / str(cache_hash)
+    )
     manifest_path = cache_dir / "manifest.json"
     if not manifest_path.exists():
         return {
@@ -170,10 +195,15 @@ def _deepssf_cache_state(study_id: str, timescale_key: str, split: str) -> dict[
 def _alphaearth_tile_state(
     study_id: str,
     timescale_key: str,
+    *,
+    release: str | None = None,
+    data_root: str | None = None,
 ) -> dict[str, object]:
-    timescale = bench_config.resolve_timescale(timescale_key, study_id=study_id)
+    timescale = bench_config.resolve_timescale(
+        timescale_key, study_id=study_id, release=release, data_root=data_root
+    )
     tile_dir = (
-        paths.study_dir(study_id)
+        paths.study_dir(study_id, release=release, root=data_root)
         / "rasters"
         / str(timescale["rasters_hash"])
         / "tiles"
@@ -228,9 +258,14 @@ def _compatible_deepssf_cache_candidates(
     expected_rasters_hash: str,
     requested_band_ids: list[str],
     required_cache_band_ids: list[str] | None = None,
+    release: str | None = None,
+    data_root: str | None = None,
 ) -> list[dict[str, object]]:
     split = canonicalize_split_key(split)
-    split_dir = paths.study_dir(str(study_id)) / "cache" / "deepssf_wds" / str(split)
+    split_dir = (
+        paths.study_dir(study_id, release=release, root=data_root)
+        / "cache" / "deepssf_wds" / str(split)
+    )
     if not split_dir.exists():
         return []
     candidates: list[dict[str, object]] = []
@@ -300,13 +335,23 @@ def _study_timescale_readiness(
     *,
     deepssf_data: str = "wds",
     needs_points: bool = True,
+    release: str | None = None,
+    data_root: str | None = None,
 ) -> dict[str, object]:
-    split_info = _study_split_keys(study_id)
+    selection = {"release": release, "data_root": data_root}
+    try:
+        split_info = _study_split_keys(study_id, **selection)
+    except FileNotFoundError as exc:
+        return {
+            "study_id": study_id, "timescale": timescale_key,
+            "missing_study": True, "point_ready": False, "raster_ready": False,
+            "fully_runnable": False, "blocked_reasons": [str(exc)],
+        }
     held_out_splits = list(split_info["held_out_splits"])
     if needs_points:
-        train_points = _point_store_state(study_id, timescale_key, "train")
+        train_points = _point_store_state(study_id, timescale_key, "train", **selection)
         held_out_point_states = {
-            split: _point_store_state(study_id, timescale_key, split)
+            split: _point_store_state(study_id, timescale_key, split, **selection)
             for split in held_out_splits
         }
     else:
@@ -323,7 +368,7 @@ def _study_timescale_readiness(
             or (
                 str(train_points["reason"])
                 == "missing point store manifest for train"
-                and _train_step_count(study_id, timescale_key) == 0
+                and _train_step_count(study_id, timescale_key, **selection) == 0
             )
         )
     )
@@ -336,14 +381,14 @@ def _study_timescale_readiness(
         split for split, state in held_out_point_states.items() if state["available"]
     ]
     if str(deepssf_data) == "gpu":
-        train_cache = _alphaearth_tile_state(study_id, timescale_key)
+        train_cache = _alphaearth_tile_state(study_id, timescale_key, **selection)
         held_out_raster_states = {
             split: train_cache for split in held_out_splits
         }
     else:
-        train_cache = _deepssf_cache_state(study_id, timescale_key, "train")
+        train_cache = _deepssf_cache_state(study_id, timescale_key, "train", **selection)
         held_out_raster_states = {
-            split: _deepssf_cache_state(study_id, timescale_key, split)
+            split: _deepssf_cache_state(study_id, timescale_key, split, **selection)
             for split in held_out_splits
         }
     raster_splits_available = [
@@ -468,7 +513,10 @@ def _resolve_point_artifacts(
     method: dict[str, object],
     timescale: dict[str, object],
 ) -> dict[str, object]:
-    study_dir = paths.study_dir(str(run_payload["study_id"]))
+    study_dir = paths.study_dir(
+        str(run_payload["study_id"]), release=run_payload.get("release"),
+        root=run_payload.get("data_root"),
+    )
     all_band_ids = list(timescale["all_band_ids"])
     band_ids = [str(band_id) for band_id in run_payload["band_ids"]]
     missing_band_ids = [band_id for band_id in band_ids if band_id not in all_band_ids]
@@ -578,6 +626,8 @@ def _resolve_point_artifacts(
         "normalization_stats_path": normalization_stats_path,
         "point_stores": point_stores,
     }
+    if run_payload.get("release") is not None:
+        inputs["prepared_timescale"] = str(run_payload["timescale"])
     return _resolved_splits(run_payload, inputs, timescale["output_hw"])
 
 
@@ -586,6 +636,10 @@ def _resolve_deepssf_cache_artifacts(
     *,
     timescale: dict[str, object],
 ) -> dict[str, object]:
+    study_dir = paths.study_dir(
+        str(run_payload["study_id"]), release=run_payload.get("release"),
+        root=run_payload.get("data_root"),
+    )
     all_band_ids = list(timescale["all_band_ids"])
     expected_env_channels = len(all_band_ids)
     expected_output_hw = tuple(int(v) for v in timescale["output_hw"])
@@ -609,9 +663,11 @@ def _resolve_deepssf_cache_artifacts(
             str(run_payload["timescale"]),
             str(split),
             study_id=str(run_payload["study_id"]),
+            release=run_payload.get("release"),
+            data_root=run_payload.get("data_root"),
         )
         cache_dir = (
-            paths.study_dir(str(run_payload["study_id"]))
+            study_dir
             / "cache"
             / "deepssf_wds"
             / str(split)
@@ -672,6 +728,8 @@ def _resolve_deepssf_cache_artifacts(
         reference_pixel_size_m = None
         train_candidates = _compatible_deepssf_cache_candidates(
             study_id=str(run_payload["study_id"]),
+            release=run_payload.get("release"),
+            data_root=run_payload.get("data_root"),
             split="train",
             expected_output_hw=expected_output_hw,
             expected_rasters_hash=str(run_payload["rasters_hash"]),
@@ -687,6 +745,8 @@ def _resolve_deepssf_cache_artifacts(
             for split in requested_splits[1:]:
                 split_candidates = _compatible_deepssf_cache_candidates(
                     study_id=str(run_payload["study_id"]),
+                    release=run_payload.get("release"),
+                    data_root=run_payload.get("data_root"),
                     split=str(split),
                     expected_output_hw=expected_output_hw,
                     expected_rasters_hash=str(run_payload["rasters_hash"]),
@@ -756,7 +816,7 @@ def _resolve_deepssf_cache_artifacts(
 
     inputs: WDSInputs = {
         "kind": "wds",
-        "study_dir": paths.study_dir(str(run_payload["study_id"])),
+        "study_dir": study_dir,
         "channel_indices": channel_indices,
         "cache_manifests": cache_manifests,
     }
@@ -802,7 +862,9 @@ def _resolve_deepssf_gpu_artifacts(
         }
 
     study_id = str(run_payload["study_id"])
-    study_dir = paths.study_dir(study_id)
+    study_dir = paths.study_dir(
+        study_id, release=run_payload.get("release"), root=run_payload.get("data_root")
+    )
     trajectories_path = study_dir / "trajectories.csv"
     if not trajectories_path.is_file():
         return {
@@ -835,6 +897,8 @@ def _resolve_deepssf_gpu_artifacts(
         ],
         "selected_splits": tuple(str(split) for split in run_payload["selected_splits"]),
     }
+    if run_payload.get("release") is not None:
+        inputs["prepared_timescale"] = str(run_payload["timescale"])
     return _resolved_splits(run_payload, inputs, output_hw)
 
 
@@ -850,6 +914,8 @@ def _resolve_shared_point_artifacts(
         timescale = bench_config.resolve_timescale(
             str(study_run["timescale"]),
             study_id=str(study_run["study_id"]),
+            release=study_run.get("release"),
+            data_root=study_run.get("data_root"),
         )
         resolved = _resolve_point_artifacts(
             study_run,
@@ -945,6 +1011,8 @@ def _resolve_artifacts_for_run(run_payload: dict[str, object]) -> dict[str, obje
     timescale = bench_config.resolve_timescale(
         str(run_payload["timescale"]),
         study_id=str(run_payload["study_id"]),
+        release=run_payload.get("release"),
+        data_root=run_payload.get("data_root"),
     )
     requirement = str(
         run_payload.get("artifact_requirement", method["artifact_requirement"])

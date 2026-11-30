@@ -2,6 +2,8 @@ import csv
 import gzip
 import io
 import json
+import shutil
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -20,6 +22,10 @@ from rasterio.io import MemoryFile
 from rasterio.transform import from_bounds
 
 from finalize_release import finalize_release
+from movebench import pack
+from movebench.bench import artifacts, config, planning, report, summary
+from movebench.cli.main import main
+from movebench.cli.slurm import bench as slurm_bench
 from movebench.datasets.deepssf_gpu import ALPHAEARTH_LAYER, AlphaEarthCatalog
 from movebench.features.config import SamplerConfig
 from movebench.features.manifest import PointFeatureManifest, read_manifest, write_manifest
@@ -358,6 +364,236 @@ class ReleaseDownloadTest(unittest.TestCase):
                 loaded = reader.load_layer(layer, bounds_latlon=(-.1, -.1, .1, .1), timestamp=pd.Timestamp("2021-01-01"))
                 np.testing.assert_array_equal(loaded.array, np.ones_like(loaded.array))
             read_settings.assert_called_once_with()
+
+    def test_benchmark_jobs_keep_release_paths_and_saved_preparation(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        self.assertEqual(download_release(**self.options, kind="rasters", timescales="1h",
+                                         layers=ALPHAEARTH_LAYER), 0)
+        source = self.installed.parent.parent
+        second = source.with_name("1.1.0")
+        shutil.copytree(source, second)
+        definition = yaml.safe_load((second / "release.yaml").read_text())
+        definition["release"] = "1.1.0"
+        (second / "release.yaml").write_text(yaml.safe_dump(definition))
+        readiness = {}
+        runs = []
+        for version in ("1.0.0", "1.1.0"):
+            experiment = {
+                "name": "fixture", "studies": "mini", "timescales": ["1h"],
+                "covariate_sets": ["all"], "methods": ["baseline_nomove"],
+                "release": version, "data_root": str(self.destination),
+            }
+            planned = planning.expand_experiment(experiment, readiness_map=readiness)
+            self.assertEqual(len(planned), 1, experiment["blocked"])
+            runs.extend(planned)
+        self.assertEqual(len(readiness), 2)
+        self.assertNotEqual(runs[0]["run_key"], runs[1]["run_key"])
+        self.assertNotEqual(planning._shared_group_signature(runs[0]), planning._shared_group_signature(runs[1]))
+        moved = {**runs[0], "data_root": str(self.root / "another-location")}
+        self.assertNotEqual(planning._run_key(moved), runs[0]["run_key"])
+        with patch.object(config.releases, "LATEST_RELEASE", "future-release"):
+            for saved in json.loads(json.dumps(runs)):
+                resolved = artifacts._resolve_artifacts_for_run(saved)
+                self.assertEqual(resolved["status"], "resolved", resolved)
+                inputs = resolved["splits"]["train"].inputs
+                self.assertEqual(inputs["prepared_timescale"], "1h")
+                self.assertEqual(inputs["study_dir"], self.destination / "releases" / saved["release"] / "studies/land")
+                self.assertEqual(saved["input_hash"], "saved-1h")
+                gpu_experiment = {
+                    **experiment, "release": saved["release"], "methods": ["deepssf"],
+                    "deepssf_data": "gpu", "covariate_sets": ["alphaearth_only"],
+                }
+                [gpu_run] = planning.expand_experiment(gpu_experiment)
+                gpu = artifacts._resolve_artifacts_for_run(gpu_run)
+                self.assertEqual(gpu["status"], "resolved", gpu)
+                self.assertEqual(gpu["splits"]["train"].inputs["prepared_timescale"], "1h")
+
+    def test_status_and_summary_use_the_requested_release(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.addCleanup(artifacts._train_step_count.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        module = self.root / "experiment.py"
+        module.write_text("EXPERIMENT = " + repr({
+            "name": "fixture", "studies": "mini", "timescales": ["1h"],
+            "covariate_sets": ["all"], "methods": ["baseline_nomove"],
+            "release": "1.0.0", "data_root": str(self.destination),
+        }))
+        with (
+            patch.object(planning, "checked_in_experiment_module_paths", return_value=[str(module)]),
+            patch.object(config.releases, "LATEST_RELEASE", "future-release"),
+            patch.object(artifacts, "fit_interval_step_support", side_effect=AssertionError("Recomputed steps")),
+            patch.object(report, "_report_root", return_value=self.root / "report"),
+        ):
+            for overrides, version, root in (
+                (None, "1.0.0", self.destination),
+                ({"release": "1.0.0"}, "1.0.0", self.destination),
+                ({"data_root": str(self.destination)}, "1.0.0", self.destination),
+                ({"release": "draft", "data_root": str(self.source)}, "draft", self.source),
+            ):
+                with self.subTest(overrides=overrides):
+                    selection = {"studies_override": ["mini"], "data_selection": overrides}
+                    snapshot = planning.status_snapshot(**selection)
+                    self.assertEqual(snapshot["studies"][0]["release"], version)
+                    self.assertEqual(snapshot["studies"][0]["data_root"], str(root))
+                    self.assertEqual(snapshot["counts"]["planned_runs"], 1)
+                    self.assertEqual(snapshot["counts"]["study_timescale_pairs"], 3)
+                    result = summary.build_current_summary_payload(**selection)
+                    self.assertEqual(result["overall"]["planned_runs"], 1)
+                    written = report.write_report(status_snapshot=snapshot, allow_metric_repair=False)
+                    saved_report = json.loads(Path(written["status_report_path"]).read_text())
+                    self.assertEqual([run["run_key"] for run in saved_report["planned_runs"]], snapshot["planned_run_keys"])
+            unversioned = planning.load_experiment(str(module), data_selection={"release": None})
+            self.assertIsNone(unversioned["release"])
+            self.assertEqual(unversioned["data_root"], str(self.destination))
+
+    def test_partial_installation_reports_missing_studies(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.addCleanup(artifacts._train_step_count.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        experiment = {
+            "name": "main_results", "studies": "all", "timescales": ["1h"],
+            "covariate_sets": ["all"], "methods": ["baseline_nomove"],
+            "release": "1.0.0", "data_root": str(self.destination),
+        }
+        module = self.root / "experiment.py"
+        module.write_text("EXPERIMENT = " + repr(experiment))
+        with (
+            patch.object(planning, "checked_in_experiment_module_paths", return_value=[str(module)]),
+            patch.object(report, "_report_root", return_value=self.root / "report"),
+        ):
+            snapshot = planning.status_snapshot()
+            self.assertEqual(snapshot["counts"]["studies"], 2)
+            self.assertEqual(snapshot["counts"]["planned_runs"], 1)
+            missing = next(study for study in snapshot["studies"] if study["study_id"] == "raw-only")
+            for readiness in missing["timescales"]:
+                self.assertFalse(readiness["fully_runnable"])
+                self.assertIn("Study directory not found", readiness["blocked_reasons"][0])
+            result = summary.build_current_summary_payload()
+            self.assertEqual(result["overall"]["planned_runs"], 2)
+            self.assertEqual(result["overall"]["blocked_runs"], 1)
+            self.assertIn("raw-only", summary.render_summary_text(result))
+            written = report.write_report(status_snapshot=snapshot, allow_metric_repair=False)
+            saved = json.loads(Path(written["status_report_path"]).read_text())
+            self.assertEqual(saved["counts"]["blocked_runs"], 1)
+            self.assertEqual(saved["blocked_runs"][0]["study_id"], "raw-only")
+
+        experiment["methods"] = ["moveformer_full_trainonly"]
+        self.assertEqual(planning.expand_experiment(experiment), [])
+        self.assertTrue(any(
+            "Missing training studies: raw-only" in entry["reason"]
+            for entry in experiment["blocked"]
+        ))
+
+    def test_final_release_summary_reports_missing_caches_without_download_diagnosis(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.addCleanup(artifacts._train_step_count.cache_clear)
+        for kind in ("points", "rasters"):
+            self.assertEqual(download_release(**self.options, kind=kind, timescales="1h"), 0)
+        module = self.root / "experiment.py"
+        module.write_text("EXPERIMENT = " + repr({
+            "name": "main_results", "studies": "mini", "timescales": ["1h"],
+            "covariate_sets": ["all"], "methods": ["deepssf"],
+            "release": "1.0.0", "data_root": str(self.destination),
+        }))
+        with (
+            patch.object(planning, "checked_in_experiment_module_paths", return_value=[str(module)]),
+            patch.object(summary, "load_chip_request_status_for_extract") as request_status,
+        ):
+            result = summary.build_current_summary_payload(studies_override=["mini"])
+            self.assertEqual(result["overall"]["blocked_runs"], 1)
+            self.assertEqual(result["download_status"]["pairs_considered"], 0)
+            rendered = summary.render_summary_text(result)
+            self.assertIn("missing deepSSF cache", rendered)
+            self.assertNotIn("incomplete downloads likely block", rendered)
+            request_status.assert_not_called()
+
+    def test_benchmark_overrides_reach_local_and_slurm_jobs(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.addCleanup(artifacts._train_step_count.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        module = self.root / "experiment.py"
+        module.write_text("EXPERIMENT = " + repr({
+            "name": "fixture", "studies": "mini", "timescales": ["1h"],
+            "covariate_sets": ["all"], "methods": ["baseline_nomove"],
+            "release": "not-installed", "data_root": "/not-installed",
+        }))
+        flags = [str(module), "--release", "1.0.0", "--data-root", str(self.destination)]
+        self.assertEqual(main(["bench", "plan", *flags]), 0)
+        self.assertIn("Runnable runs: 1", self.output.getvalue())
+        self.assertEqual(main(["bench", "run", *flags, "--max-runs", "0"]), 0)
+        with patch.object(slurm_bench, "run_sbatch_queue", return_value=0) as queue:
+            self.assertEqual(main(["slurm", "bench", "run", *flags]), 0)
+            [request] = queue.call_args.kwargs["requests"]
+            [task] = request.tasks
+            self.assertEqual(task["run_payload"]["release"], "1.0.0")
+            self.assertEqual(task["run_payload"]["data_root"], str(self.destination))
+
+    def test_draft_summary_includes_failed_raster_downloads(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.addCleanup(artifacts._train_step_count.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        (self.study_dir / "rasters" / self.plans["1h"].rasters_hash).mkdir(parents=True)
+        module = self.root / "experiment.py"
+        experiment = {
+            "name": "main_results", "studies": "mini", "timescales": ["1h"],
+            "covariate_sets": ["all"], "methods": ["baseline_nomove"],
+            "release": "draft", "data_root": str(self.source),
+        }
+        module.write_text("EXPERIMENT = " + repr(experiment))
+        other = self.root / "other_experiment.py"
+        other.write_text("EXPERIMENT = " + repr({
+            **experiment, "name": "baselines", "release": "not-installed", "data_root": "/not-installed",
+        }))
+        with (
+            patch.object(planning, "checked_in_experiment_module_paths", return_value=[str(module), str(other)]),
+            patch.object(summary, "load_chip_request_status_for_extract", return_value={
+                "status": "failed", "report": {"chip_groups": {"high_res": {"failed": 2}}},
+            }) as request_status,
+        ):
+            result = summary.build_current_summary_payload(
+                studies_override=["mini"], experiments_override=["main_results"]
+            )
+            self.assertEqual(result["download_status"]["failed_pairs"], 1)
+            self.assertEqual(result["overall"]["studies"], 1)
+            request_status.assert_called_once()
+            self.assertEqual(request_status.call_args.kwargs["study"].study_dir, self.study_dir)
+
+    def test_pack_builds_a_cache_inside_the_selected_release(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="rasters", timescales="12h",
+                                         splits="test_temporal", layers="dem"), 0)
+        layers = self.root / "dem-12h.yaml"
+        layers.write_text("layers: [dem]\nraster_params:\n  buffer:\n    step_time: 12h\n")
+        for target in ("fit_interval_step_support", "select_step_starts_with_support"):
+            self.enterContext(patch(f"movebench.datasets.chips.{target}", side_effect=AssertionError(target)))
+        options = {
+            "studies": ["mini"], "timescales": ["12h"], "splits": ["train", "test_temporal"],
+            "release": "1.0.0", "data_root": self.destination,
+            "layers_config": str(layers), "build_workers": 0,
+        }
+        jobs = pack.resolve_pack_jobs(**options)
+        self.assertEqual(len(jobs), 1)
+        self.assertTrue(str(jobs[0].timescale["sampler_config"]).startswith(str(self.installed.parent.parent)))
+        for point_id, (cache_dir, manifest) in enumerate(pack.execute_pack_job(jobs[0]), 1):
+            self.assertTrue(cache_dir.is_relative_to(self.installed / "cache"))
+            self.assertEqual(manifest["band_ids"], ["dem.elevation"])
+            self.assertEqual(manifest["num_samples"], 1)
+            with tarfile.open(next((cache_dir / "shards").glob("*.tar"))) as archive:
+                member = next(member for member in archive.getmembers() if member.name.endswith(".pth"))
+                sample = torch.load(io.BytesIO(archive.extractfile(member).read()), weights_only=False)
+                self.assertEqual(sample[-1], point_id)
+        resolved = artifacts._resolve_artifacts_for_run({
+            "study_id": "land", "release": "1.0.0", "data_root": str(self.destination),
+            "timescale": "12h", "method": "deepssf", "band_ids": ["dem.elevation"],
+            "evaluation_split_keys": ["test_temporal"],
+            "rasters_hash": self.plans["12h"].rasters_hash,
+        })
+        self.assertEqual(resolved["status"], "resolved", resolved)
+        self.assertEqual(resolved["splits"]["train"].inputs["study_dir"], self.installed)
+        self.assertEqual(pack.resolve_pack_jobs(**options), [])
+        self.assertEqual(pack.resolve_pack_jobs(**{**options, "timescales": ["7d"], "layers_config": None}), [])
+        self.assertIn("Too few observations", self.output.getvalue())
 
     def test_alphaearth_download_keeps_all_tiles_and_years_for_the_gpu_reader(self):
         self.assertEqual(download_release(**self.options, kind="rasters", timescales="1h",

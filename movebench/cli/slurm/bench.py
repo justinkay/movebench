@@ -4,7 +4,7 @@ from pathlib import Path
 
 import movebench.bench.config as bench_config
 import movebench.bench.run as bench_run
-from movebench.cli.bench import add_run_arguments
+from movebench.cli.bench import add_run_arguments, data_selection
 from movebench.cli.slurm.common import (
     apply_slurm_config,
     register_common_slurm_arguments,
@@ -70,6 +70,7 @@ def _run_launcher(args: argparse.Namespace) -> int:
         methods=args.methods,
         max_runs=args.max_runs,
         rerun=bool(args.rerun),
+        data_selection=data_selection(args),
     )
     counts = dict(resolved["counts"])
     pending_runs = list(resolved["pending_runs"])

@@ -3,9 +3,14 @@ from __future__ import annotations
 import argparse
 
 from movebench import pack as pack_runtime
+from movebench.release import LATEST_RELEASE
 
 
 def add_arguments(parser: argparse.ArgumentParser) -> None:
+    versions = parser.add_mutually_exclusive_group()
+    versions.add_argument("--release", default=LATEST_RELEASE, help="Data release version.")
+    versions.add_argument("--unversioned", dest="release", action="store_const", const=None)
+    parser.add_argument("--data-root", default=None, help="Directory containing the study data.")
     parser.add_argument(
         "--studies",
         nargs="+",
@@ -51,6 +56,8 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
 
 def pack_options(args: argparse.Namespace) -> dict[str, object]:
     return {
+        "release": args.release,
+        "data_root": args.data_root,
         "splits": args.splits,
         "layers_config": args.layers_config,
         "samples_per_shard": args.samples_per_shard,

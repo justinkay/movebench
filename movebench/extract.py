@@ -176,15 +176,18 @@ def run_extract_job(
     study_id: str,
     run: ExtractionRun,
     n_workers: int,
+    release: str | None = None,
+    data_root: str | Path | None = None,
     splits: list[str] | None = None,
     skip_existing: bool = True,
     allow_known_download_failures: bool = False,
 ) -> int:
-    study = Study(str(study_id))
+    study = Study(str(study_id), release=release, data_root=data_root)
     resolved_splits = (
         default_splits(study) if splits is None else normalize_split_keys(list(splits))
     )
     try:
+        study._require_editable()
         done, sampler_hash, request_status = check_extraction_inputs(
             study=study,
             run=run,

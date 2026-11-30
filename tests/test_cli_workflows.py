@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 import movebench.extract as extraction
 from movebench.cli import bench, download, extract, pack
-from movebench.cli.main import main
+from movebench.cli.main import build_parser, main
 from movebench.cli.slurm import extract as slurm_extract
 from movebench.cli.slurm import pack as slurm_pack
 from movebench.cli.slurm import worker
@@ -43,6 +43,10 @@ class CliWorkflowTest(unittest.TestCase):
                     self.assertEqual(os.environ["MOVEBENCH_PATHS_CONFIG"], "/paths.yaml")
                     self.assertEqual(study.download_rasters.call_args.kwargs["layers_config"], "layers.yaml")
                     self.assertEqual(study.download_rasters.call_args.kwargs["n_workers"], 3)
+                    study_type.assert_called_with("study", release=None)
+            self.assertEqual(main(["download", "gee", "--release", "1.1-dev", *flags]), 0)
+            study_type.assert_called_with("study", release="1.1-dev")
+            study_type.list_available.assert_called_with(release="1.1-dev")
             self.assertEqual(main(["download", "--n-workers", "2", "gee", "--n-workers", "4"]), 0)
             self.assertEqual(study.download_rasters.call_args.kwargs["n_workers"], 4)
 
@@ -86,10 +90,14 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertEqual(main(["download", "gee"]), 2)
 
     def test_pack_options_survive_submission_and_worker_execution(self):
-        job = SimpleNamespace(study=SimpleNamespace(study_id="study"), timescale_key="12h", split_keys=("train", "test_temporal"))
+        job = SimpleNamespace(
+            study=SimpleNamespace(study_id="study", release="1.0.0", data_root=Path("/selected")),
+            timescale_key="12h", split_keys=("train", "test_temporal"),
+            timescale={"layers_config": "/selected/custom.yaml"},
+        )
         flags = [
             "--studies", "study", "--timescales", "12h", "--splits", "train", "test_temporal",
-            "--layers-config", "custom.yaml", "--samples-per-shard", "128",
+            "--data-root", "/selected", "--layers-config", "/selected/custom.yaml", "--samples-per-shard", "128",
             "--spatial-dtype", "float32", "--target-dtype", "float16", "--compression", "gz",
             "--build-workers", "2", "--overwrite", "--no-resume", "--seed", "7",
         ]
@@ -98,19 +106,22 @@ class CliWorkflowTest(unittest.TestCase):
             patch.object(pack.pack_runtime, "execute_pack_job") as execute,
             patch.object(slurm_pack, "run_sbatch_queue", return_value=0) as queue,
         ):
-            self.assertEqual(main(["slurm", "pack", *flags]), 0)
-            launch_options = resolve.call_args.kwargs.copy()
-            self.assertEqual(launch_options["layers_config"], "custom.yaml")
-            request = queue.call_args.kwargs["requests"][0]
-            worker_args = request.tasks[0]["worker_args"]
-            self.assertEqual(worker_args[0], "pack")
-            self.assertEqual(main(worker_args), 0)
-            self.assertEqual(resolve.call_args.kwargs, launch_options)
-            execute.assert_called_once_with(job)
+            for release, selection in (("1.0.0", ["--release", "1.0.0"]), (None, ["--unversioned"])):
+                job.study.release = release
+                self.assertEqual(main(["slurm", "pack", *flags, *selection]), 0)
+                launch_options = resolve.call_args.kwargs.copy()
+                self.assertEqual(launch_options["layers_config"], "/selected/custom.yaml")
+                request = queue.call_args.kwargs["requests"][0]
+                worker_args = request.tasks[0]["worker_args"]
+                self.assertEqual(worker_args[0], "pack")
+                with patch.object(pack, "LATEST_RELEASE", "future-release"):
+                    self.assertEqual(main(worker_args), 0)
+                self.assertEqual(resolve.call_args.kwargs, launch_options)
+                execute.assert_called_with(job)
 
     def test_extraction_worker_rechecks_inputs_after_submission(self):
         run = SimpleNamespace(layers_config_path="layers.yaml", sampler_config_path="sampler.yaml")
-        study = SimpleNamespace(study_dir=Path("study"), study_id="study")
+        study = SimpleNamespace(study_dir=Path("study"), study_id="study", _require_editable=Mock())
         flags = ["--studies", "study", "--splits", "train", "--layers-config", "layers.yaml",
                  "--sampler-config", "sampler.yaml", "--n-workers", "3"]
         with (
@@ -118,16 +129,20 @@ class CliWorkflowTest(unittest.TestCase):
             patch.object(extract, "resolve_study_selection", return_value=["study"]),
             patch.object(slurm_extract, "build_extraction_runs", return_value=[run]),
             patch.object(slurm_extract, "resolve_study_selection", return_value=["study"]),
-            patch.object(slurm_extract, "Study", return_value=study),
+            patch.object(slurm_extract, "Study", return_value=study) as launch_study,
             patch.object(slurm_extract, "check_extraction_inputs", return_value=(False, "s", None)),
             patch.object(slurm_extract, "run_sbatch_queue", return_value=0) as queue,
-            patch.object(extraction, "Study", return_value=study),
+            patch.object(extraction, "Study", return_value=study) as worker_study,
             patch.object(extraction, "check_extraction_inputs", side_effect=ValueError("rasters removed")),
         ):
-            self.assertEqual(main(["slurm", "extract", *flags]), 0)
-            worker_args = queue.call_args.kwargs["requests"][0].tasks[0]["worker_args"]
-            self.assertEqual(worker_args[0], "extract")
-            self.assertEqual(main(worker_args), 2)
+            for version, selection in ((None, []), ("1.1-dev", ["--release", "1.1-dev"])):
+                with self.subTest(release=version):
+                    self.assertEqual(main(["slurm", "extract", *flags, *selection, "--data-root", "/selected"]), 0)
+                    launch_study.assert_called_with("study", release=version, data_root="/selected")
+                    worker_args = queue.call_args.kwargs["requests"][0].tasks[0]["worker_args"]
+                    self.assertEqual(worker_args[0], "extract")
+                    self.assertEqual(main(worker_args), 2)
+                    worker_study.assert_called_with("study", release=version, data_root="/selected")
 
     def test_extraction_check_completion_missing_inputs_and_override(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -186,6 +201,22 @@ class CliWorkflowTest(unittest.TestCase):
             with patch.object(bench.bench_run, "run_experiment", return_value=summary):
                 self.assertEqual(main(["bench", "run", "experiment.py"]), code)
 
+    def test_benchmark_data_options_only_include_explicit_overrides(self):
+        parser = build_parser()
+        for command in (
+            ["bench", "plan", "experiment.py"], ["bench", "run", "experiment.py"],
+            ["slurm", "bench", "run", "experiment.py"],
+            ["bench", "status"], ["bench", "summary"], ["bench", "report"],
+        ):
+            for flags, expected in (
+                ([], {}), (["--unversioned"], {"release": None}),
+                (["--data-root", "/selected"], {"data_root": "/selected"}),
+                (["--release", "1.1-dev", "--data-root", "/selected"],
+                 {"release": "1.1-dev", "data_root": "/selected"}),
+            ):
+                with self.subTest(command=command, flags=flags):
+                    self.assertEqual(bench.data_selection(parser.parse_args([*command, *flags])), expected)
+
     def test_array_worker_dispatches_argument_list_without_program_name(self):
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "array.json"
@@ -197,8 +228,8 @@ class CliWorkflowTest(unittest.TestCase):
 
     def test_array_worker_uses_selected_saved_run_and_resume_flag(self):
         tasks = [
-            {"run_payload": {"run_key": "a", "method_params": {"values": [1, None]}}, "resume": True},
-            {"run_payload": {"run_key": "b", "method_params": {"name": "quoted \"value\""}}, "resume": False},
+            {"run_payload": {"run_key": "a", "release": "1.0.0", "data_root": "/selected", "method_params": {"values": [1, None]}}, "resume": True},
+            {"run_payload": {"run_key": "b", "release": None, "data_root": "/selected", "method_params": {"name": "quoted \"value\""}}, "resume": False},
         ]
         with tempfile.TemporaryDirectory() as tmp:
             manifest = Path(tmp) / "array.json"

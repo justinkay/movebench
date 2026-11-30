@@ -9,6 +9,7 @@ import movebench.bench.planning as bench_planning
 import movebench.bench.results as bench_results
 import movebench.bench.run_state as bench_run_state
 from movebench.download_reports import load_chip_request_status_for_extract
+from movebench.release import load_release
 from movebench.study import Study
 
 STATUS_KEYS = (
@@ -255,12 +256,12 @@ def _blocked_run_entries(
 
 def _filter_status_snapshot_by_studies(
     status_snapshot: dict[str, object],
-    study_ids: set[str],
+    studies: set[tuple[str | None, str, str]],
 ) -> dict[str, object]:
     filtered_studies = [
         dict(study)
         for study in status_snapshot.get("studies", [])
-        if str(study.get("study_id", "")) in study_ids
+        if (study["release"], study["data_root"], study["study_id"]) in studies
     ]
     blocked_studies = 0
     ssf_ready_pairs = 0
@@ -746,20 +747,17 @@ def render_summary_text(summary: dict[str, object]) -> str:
 def build_current_summary_payload(
     studies_override: list[str] | None = None,
     experiments_override: list[str] | None = None,
+    *,
+    data_selection: dict[str, object] | None = None,
 ) -> dict[str, object]:
-    status_snapshot, expanded_experiments = bench_planning._status_context(
-        studies_override=studies_override
-    )
     selected_experiments = normalize_experiment_selection(experiments_override)
+    status_snapshot, expanded_experiments = bench_planning._status_context(
+        studies_override=studies_override, data_selection=data_selection,
+        experiments_override=selected_experiments,
+    )
     if selected_experiments is not None:
-        selected_names = set(selected_experiments)
-        expanded_experiments = [
-            expanded
-            for expanded in expanded_experiments
-            if str(dict(expanded.get("experiment", {})).get("name", "")) in selected_names
-        ]
         selected_studies = {
-            str(study_id)
+            (expanded["experiment"]["release"], expanded["experiment"]["data_root"], str(study_id))
             for expanded in expanded_experiments
             for study_id in dict(expanded.get("experiment", {})).get(
                 "resolved_studies", []
@@ -780,10 +778,18 @@ def build_current_summary_payload(
             dict(readiness)
             for readiness in study_entry.get("timescales", [])
             if list(readiness.get("blocked_reasons", []))
+            and not readiness.get("missing_study")
         ]
         if not blocked_timescales:
             continue
-        study = Study(str(study_entry["study_id"]))
+        study = Study(
+            str(study_entry["study_id"]), release=study_entry["release"],
+            data_root=study_entry["data_root"],
+        )
+        if study.release is not None and load_release(
+            study.release, data_root=study.data_root
+        )[1]["status"] != "draft":
+            continue
         for readiness in blocked_timescales:
             reasons = [str(reason) for reason in readiness.get("blocked_reasons", [])]
             entry = {
@@ -799,6 +805,8 @@ def build_current_summary_payload(
             timescale = bench_config.resolve_timescale(
                 str(readiness["timescale"]),
                 study_id=str(study_entry["study_id"]),
+                release=study.release,
+                data_root=study.data_root,
             )
             rasters_root = study.study_dir / "rasters" / str(timescale["rasters_hash"])
             if not rasters_root.exists():
@@ -872,10 +880,13 @@ def build_current_summary_payload(
 def render_current_summary(
     studies_override: list[str] | None = None,
     experiments_override: list[str] | None = None,
+    *,
+    data_selection: dict[str, object] | None = None,
 ) -> str:
     return render_summary_text(
         build_current_summary_payload(
             studies_override=studies_override,
             experiments_override=experiments_override,
+            data_selection=data_selection,
         )
     )

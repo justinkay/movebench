@@ -7,11 +7,11 @@ from pathlib import Path
 from typing import Any
 
 import movebench.paths as paths
+import movebench.release as releases
 from movebench.datasets.deepssf_wds_cache import deepssf_wds_cache_hash
 from movebench.features.config import load_sampler_config
 from movebench.features.points import resolve_sampler_hash
 from movebench.geometry import LOCAL_GEOMETRY
-from movebench.layers import REGISTRY
 from movebench.layers.config import load_layers_config
 from movebench.study import MARINE_STUDIES, is_named_study_set
 
@@ -277,12 +277,14 @@ def _dedupe_strings(values: list[object], *, label: str) -> list[str]:
     return out
 
 
-def _normalize_study_selection(value: object, *, label: str) -> str | list[str]:
+def _normalize_study_selection(
+    value: object, *, label: str, release: str | None, data_root: str
+) -> str | list[str]:
     if isinstance(value, str):
         selection = value.strip()
         if selection.lower() == "all":
             return "all"
-        if is_named_study_set(selection):
+        if is_named_study_set(selection, release=release, data_root=data_root):
             return selection.lower()
     elif isinstance(value, list):
         return _dedupe_strings(value, label=label)
@@ -387,6 +389,8 @@ def normalize_experiment(
 
     merged = copy.deepcopy(EXPERIMENT_DEFAULTS)
     merged.update(copy.deepcopy(experiment))
+    release = merged.get("release", releases.LATEST_RELEASE)
+    data_root = str(paths.data_root(merged.get("data_root")).resolve())
 
     if int(merged.get("version", -1)) != 1:
         raise ValueError(
@@ -400,6 +404,8 @@ def normalize_experiment(
     studies = _normalize_study_selection(
         merged.get("studies", "all"),
         label="studies",
+        release=release,
+        data_root=data_root,
     )
 
     timescales = merged.get("timescales")
@@ -438,11 +444,15 @@ def normalize_experiment(
         "covariate_sets": covariate_sets,
         "methods": methods,
         "deepssf_data": deepssf_data,
+        "release": release,
+        "data_root": data_root,
     }
     if "trained_on_studies" in merged:
         normalized["trained_on_studies"] = _normalize_study_selection(
             merged["trained_on_studies"],
             label="trained_on_studies",
+            release=release,
+            data_root=data_root,
         )
     if method_variants:
         normalized["method_variants"] = method_variants
@@ -457,6 +467,9 @@ def normalize_experiment(
 def resolve_timescale(
     timescale_key: str,
     study_id: str | None = None,
+    *,
+    release: str | None = None,
+    data_root: str | None = None,
 ) -> dict[str, object]:
     try:
         base = TIMESCALES[str(timescale_key)]
@@ -464,10 +477,26 @@ def resolve_timescale(
         raise KeyError(f"Unknown timescale: {timescale_key!r}") from e
 
     resolved = copy.deepcopy(base)
-    if study_id is not None and str(study_id) in MARINE_STUDIES:
+    definition = None
+    marine_studies = MARINE_STUDIES
+    if release is not None:
+        directory, definition = releases.load_release(release, data_root=data_root)
+        resolved.update(definition["timescales"][timescale_key])
+        marine_studies = definition.get("named_sets", {}).get("marine", [])
+        resolved["sampler_config"] = str(directory / definition["sampler_config"])
+        for key in ("layers_config", "marine_layers_config"):
+            resolved[key] = str(directory / resolved[key])
+    resolved["marine"] = study_id is not None and str(study_id) in marine_studies
+    if resolved["marine"]:
         resolved["layers_config"] = str(resolved["marine_layers_config"])
+    if release is not None:
+        resolved["alphaearth_layers_config"] = resolved["layers_config"]
+        if study_id is not None:
+            study_dir = paths.study_dir(study_id, root=data_root, release=release)
+            manifest = json.loads((study_dir / "manifest.json").read_text())
+            resolved["preparation"] = manifest["preparation"][timescale_key]
     layers_config = load_layers_config(_repo_relative_path(resolved["layers_config"]))
-    plan = REGISTRY.resolve(layers_config)
+    plan = releases.release_layer_registry(definition).resolve(layers_config)
     sampler_config = load_sampler_config(_repo_relative_path(resolved["sampler_config"]))
     sampler_hash = resolve_sampler_hash(sampler_config)
     resolved["plan"] = plan
@@ -490,8 +519,13 @@ def deepssf_cache_hash_for_split(
     timescale_key: str,
     split: str,
     study_id: str | None = None,
+    *,
+    release: str | None = None,
+    data_root: str | None = None,
 ) -> str:
-    timescale = resolve_timescale(timescale_key, study_id=study_id)
+    timescale = resolve_timescale(
+        timescale_key, study_id=study_id, release=release, data_root=data_root
+    )
     return deepssf_wds_cache_hash(
         rasters_hash=str(timescale["rasters_hash"]),
         band_ids=list(timescale["all_band_ids"]),
@@ -510,13 +544,18 @@ def resolve_covariate_band_ids(
     timescale_key: str,
     covariate_set_key: str,
     study_id: str | None = None,
+    *,
+    release: str | None = None,
+    data_root: str | None = None,
 ) -> list[str]:
     try:
         covariate_set = COVARIATE_SETS[str(covariate_set_key)]
     except KeyError as e:
         raise KeyError(f"Unknown covariate set: {covariate_set_key!r}") from e
 
-    timescale = resolve_timescale(timescale_key, study_id=study_id)
+    timescale = resolve_timescale(
+        timescale_key, study_id=study_id, release=release, data_root=data_root
+    )
     all_band_ids = list(timescale["all_band_ids"])
     band_to_layer = {
         channel.band_id: channel.layer for channel in timescale["plan"].channels
@@ -554,7 +593,7 @@ def resolve_covariate_band_ids(
     elif selection == "study_specific_band_ids":
         requested_band_ids = (
             covariate_set.get("marine_band_ids", [])
-            if study_id is not None and str(study_id) in MARINE_STUDIES
+            if timescale["marine"]
             else covariate_set.get("default_band_ids", [])
         )
         included_band_ids = {str(band_id) for band_id in requested_band_ids}
@@ -571,5 +610,5 @@ def resolve_covariate_band_ids(
     return selected
 
 
-def stable_payload(payload: dict[str, object]) -> str:
+def stable_payload(payload: object) -> str:
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True)

@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +11,8 @@ import pandas as pd
 import torch
 import yaml
 
+from movebench.bench import artifacts, config
+from movebench.bench.evaluation import runner as evaluation
 from movebench.datasets import deepssf_gpu, points, rasters
 from movebench.datasets.types import DataSplit
 from movebench.features.points import restore_sampler_state
@@ -204,6 +207,51 @@ class ReleaseDatasetsTest(unittest.TestCase):
         self.study.manifest_path.unlink()
         raw = self.study.chip_dataset(mode="points", normalize=False)
         self.assertEqual([row.point_id for row in raw._rows], [80, 20, 70, 10, 180, 120, 170, 110])
+
+    def test_benchmark_counts_and_answers_use_each_releases_saved_steps(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.addCleanup(artifacts._train_step_count.cache_clear)
+        for target in ("fit_interval_step_support", "select_step_starts_with_support"):
+            self.enterContext(patch.object(artifacts, target, side_effect=AssertionError(target)))
+            self.enterContext(patch.object(evaluation, target, side_effect=AssertionError(target)))
+        source = self.study.study_dir.parent.parent
+        selections = [
+            (self.data_root, "1.0.0", self.steps),
+            (self.data_root, "1.1.0", self.steps.iloc[1:4].copy()),
+            (self.root / "other-data", "1.0.0", self.steps.iloc[2:].copy()),
+        ]
+        for root, version, expected in selections:
+            directory = root / "releases" / version
+            if directory != source:
+                shutil.copytree(source, directory)
+                definition = yaml.safe_load((directory / "release.yaml").read_text())
+                definition["release"] = version
+                (directory / "release.yaml").write_text(yaml.safe_dump(definition))
+                study_dir = directory / "studies/fixture"
+                expected["end_lat"] = .0001
+                expected.to_csv(study_dir / "steps-1h.csv", index=False)
+                manifest = json.loads((study_dir / "manifest.json").read_text())
+                manifest["preparation"]["1h"]["split_counts"] = expected["set"].value_counts().to_dict()
+                (study_dir / "manifest.json").write_text(json.dumps(manifest))
+            selection = {"release": version, "data_root": str(root)}
+            with self.subTest(**selection):
+                self.assertEqual(artifacts._train_step_count("fixture", "1h", **selection),
+                                 int((expected["set"] == "train").sum()))
+                rows, buffer = evaluation._support_rows_for_split(
+                    study_id="fixture", timescale_key="1h", split_key="test_temporal", **selection
+                )
+                answers = expected[expected["set"] == "test_temporal"]
+                self.assertEqual([row["point_id_start"] for row in rows], answers["point_id_start"].tolist())
+                self.assertEqual(buffer, self.support.max_step_length_m)
+                for row, answer in zip(rows, answers.itertuples(index=False)):
+                    torch.testing.assert_close(row["truth_xy_m"], evaluation._truth_xy_m_for_step(
+                        answer.start_lon, answer.start_lat, answer.end_lon, answer.end_lat
+                    ))
+                (directory / "studies/fixture/steps-1h.csv").unlink()
+                with self.assertRaises(FileNotFoundError):
+                    evaluation._support_rows_for_split(
+                        study_id="fixture", timescale_key="1h", split_key="test_temporal", **selection
+                    )
 
 
 if __name__ == "__main__":

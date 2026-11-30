@@ -406,7 +406,7 @@ class BenchRegistrationTest(unittest.TestCase):
         }
         cohort = ["study-a", "study-b"]
         with (
-            patch.object(planning, "resolve_study_selection", side_effect=lambda value: cohort if value == "all" else list(value)),
+            patch.object(planning, "resolve_study_selection", side_effect=lambda value, **_selection: cohort if value == "all" else list(value)),
             patch.object(artifacts, "_study_timescale_readiness", return_value={
                 "available_point_splits": ["test_temporal"], "early_stop_point_split": "test_temporal",
                 "point_ready": True, "train_point_ready": True,

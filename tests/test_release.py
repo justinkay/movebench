@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import yaml
 
-from movebench import paths, release
+from movebench import extract, paths, release
 from movebench.datasets import chips, deepssf, moveformer, ssf
 from movebench.features.config import SamplerConfig
 from movebench.layers import REGISTRY
@@ -309,6 +309,29 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(method=method.__name__):
                 with self.assertRaisesRegex(ValueError, "draft release"):
                     method()
+
+    def test_extract_job_accepts_drafts_and_rejects_final_releases_before_writes(self):
+        self._install_study(self.first)
+        [job] = extract.build_extraction_runs(
+            layers_configs=[[str(self.first / "layers-1h.yaml")]],
+            sampler_configs=[[str(self.first / "sampler.yaml")]],
+        )
+        definition_path = self.first / "release.yaml"
+        definition = yaml.safe_load(definition_path.read_text())
+        for status, expected in (("draft", 0), ("final", 2)):
+            definition["status"] = status
+            definition_path.write_text(yaml.safe_dump(definition))
+            with (
+                self.subTest(status=status),
+                patch.object(extract, "check_extraction_inputs", return_value=(True, "sampler", None)) as check,
+                patch.object(Study, "compute_normalization_vals") as normalize,
+            ):
+                self.assertEqual(extract.run_extract_job(
+                    study_id="land", run=job, n_workers=1, splits=["train"],
+                    release="1.0.0", data_root=self.data_root,
+                ), expected)
+                self.assertEqual(check.call_count, int(status == "draft"))
+                self.assertEqual(normalize.call_count, int(status == "draft"))
 
 
 if __name__ == "__main__":

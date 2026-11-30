@@ -244,9 +244,22 @@ Keep raw movement-history calculations and the explicit raw-points mode of `Chip
 
 Benchmark planning must resolve the release and data root once and pass them through local and queued jobs. Include them when identifying runs, grouping studies to train a model together, and caching resolved file locations. This prevents two releases from accidentally sharing results or reading each other's files. Preserve the preparation fingerprint in those job records. Do not change scoring, model numerics, or scheduling behavior.
 
+Select benchmark data with `"release": "1.0.0"` and, optionally, `"data_root": "/path/to/data"` in the experiment's `EXPERIMENT` dictionary. Use `"release": None` for unversioned data. If omitted, planning uses the package default release and the normal data-root lookup. Saved jobs retain the chosen release and an absolute data-root path. The `bench plan`, `bench run`, `slurm bench run`, `bench status`, `bench summary`, and `bench report` commands accept `--release` and `--data-root`; `--unversioned` selects working data. An explicitly supplied option overrides that experiment setting. An omitted option leaves the experiment setting in place. Reports inspect the same release and data directory as the experiments they describe.
+
+Carry that selection through results, reports, figures, and tables:
+
+- Include `release` and `data_root` in every row returned by `bench/results.py`. Let standalone result loading accept the same optional overrides as benchmark commands. Omitted overrides preserve experiment settings.
+- Use the release, data root, and study ID together when matching study records, finding test splits, joining baseline scores, and calculating figure averages. A score from one release must not be divided by a baseline score from another. Keep unversioned rows when grouping results; their `release` value is `None`.
+- Update the existing benchmark report, `visualizations/plot_energy_scores_by_distance_group.py`, `visualizations/plot_covariate_ablation.py`, and `visualizations/generate_final_two_row_latex_table.py`. Thread the selection through the existing functions and command-line arguments. Use the selected release's named study sets, including `mini`, where applicable.
+- Read trajectory files from the same release and data root as the corresponding result. Distinguish those selections when retaining already loaded trajectories or joining movement-group information to scores.
+- Generate each report, figure, or table for one selected release and data directory, retaining the existing figure layouts.
+- Record the resolved data selection in the existing plot-data cache. Rebuild cached plot data when that selection changes or the cached file lacks this information. A change of release must not silently reuse a figure calculated from another release.
+
 Keep `pack` working on released data. It builds local training caches from downloaded files; this is different from creating new official environmental data. Pass the selected release, data root, and saved configurations through local packing and Slurm workers. Store caches under the selected study directory and preserve the existing cache formats.
 
-The existing ingestion, Google Earth Engine generation, point extraction, and normalization-writing entry points must explicitly retain their unversioned behavior when the package default changes. Calls through `Study` allow preparation in drafts and unversioned data, and reject final releases. Preparation methods keep their existing default configuration filenames; callers can explicitly supply the draft's layer and sampler files. Do not add custom-sampler exceptions or a new research CLI. Normal cache creation and benchmark output remain allowed.
+Both `pack` and `slurm pack` accept `--release`, `--data-root`, and `--unversioned`. For example, `movebench pack --release 1.0.0 --studies mini --timescales 1h --splits train` uses that release's saved settings and observation pairs. Queued packing jobs carry the resolved release, data-root path, and layer-configuration path.
+
+Existing ingestion continues to write unversioned data. Google Earth Engine generation and point extraction also default to unversioned data, even when the package default release changes, but allow selecting a draft explicitly. Add `--release` to `download gee`, `extract`, and `slurm extract`; support `--data-root` for each. Queued extraction jobs carry the selected draft and absolute data-root path. Calls through `Study` allow preparation and normalization writes in drafts and unversioned data, and reject final releases. Preparation methods keep their existing default configuration filenames; callers can explicitly supply the draft's layer and sampler files. Benchmark summaries continue to show raster-download failure reports for drafts. Do not add custom-sampler exceptions or a new research CLI. Normal cache creation and benchmark output remain allowed.
 
 ## 7. Keep enough information for later reuse
 
@@ -267,6 +280,8 @@ One small compatibility check is enough now: hand-write a test release definitio
 ## 8. Implementation order and checks
 
 Use `/data/vision/beery/scratch/justin/micromamba/envs/movebench2/bin/python` and follow `AGENTS.md`. Use small synthetic test datasets, called fixtures below, and the existing tests. The expected new maintained Python files are `movebench/release.py`, `stage_release.py`, and `finalize_release.py`; extend the existing readers and commands for the rest. No new dependencies or supporting service are needed.
+
+The one-time benchmark result migration described below may use a separate maintainer script. It is not part of normal benchmark startup or release installation.
 
 **Step 1: Write and read the saved observation pairs and preparation values.**
 
@@ -294,9 +309,17 @@ Update `cli/download.py` and the selection/installation parts of `layers/downloa
 
 **Step 7: Connect benchmarks and packing jobs.**
 
-Update `bench/config.py`, `bench/artifacts.py`, `bench/evaluation/runner.py`, and the planning/run/summary code where paths or job identities are resolved. Update `pack.py`, its CLI and Slurm worker arguments, and the existing cache helper's study-directory assumption. Check that two releases produce their own saved counts and evaluation answers; a queued job retains its release after the package default changes; and a small released study can be packed. Make the narrow changes that keep ingestion and data-generation commands explicitly unversioned.
+Update `bench/config.py`, `bench/artifacts.py`, `bench/evaluation/runner.py`, and the planning/run/summary code where paths or job identities are resolved. Update `pack.py`, its CLI and Slurm worker arguments, and the existing cache helper's study-directory assumption. Check that two releases produce their own saved counts and evaluation answers; a queued job retains its release after the package default changes; and a small released study can be packed. Keep ingestion unversioned. Check that data-generation commands default to unversioned data, allow an explicitly selected draft, and reject final releases. Verify that benchmark command-line overrides work locally and through Slurm, omitted overrides preserve experiment settings, and summaries show failed draft raster downloads.
 
-**Step 8: Document and verify the installed package.**
+**Step 8: Connect results, reports, figures, and tables.**
+
+Implement the result-loading and figure changes in section 6 before regenerating publication figures. Reuse the existing result loader and plotting functions. Check the same study with two releases and two data roots, one selection at a time, including omitted and explicit overrides and unversioned results. Verify that baseline comparisons and averages stay within the selected data, that each trajectory read uses the correct directory, and that the report uses the selected release's test splits. Exercise the existing plot cache with two selections to ensure the second selection cannot reuse the first selection's data. Run the existing results and figure tests and render small fixture plots; do not regenerate all publication outputs as a test.
+
+**Step 9: Prepare and perform the one-time benchmark result migration.**
+
+Follow section 9 after the benchmark run identifiers and destination data directories are settled. First produce the inventory and proposed old-to-new directory mapping for review. Test ordinary runs and a shared MoveFormer training run with its dependent prediction runs in a temporary results directory. Check that the normal results loader recognizes the migrated runs, scores and prediction files are unchanged, shared checkpoints still load, and model weights are unchanged. Applying the mapping to existing results is a separate maintainer operation after the mapping is reviewed.
+
+**Step 10: Document and verify the installed package.**
 
 Update the README and getting-started commands. Build/install the wheel into a temporary location and load a tiny release fixture with its settings in the selected data directory, outside the checkout and without repository configuration files or network access. Run the relevant existing CLI, dataset, packing, and benchmark checks once. Do not launch full preparation, Google Earth Engine, training, or upload jobs as verification.
 
@@ -307,6 +330,20 @@ The maintainer prepares the full recipe, runs packaging, and publishes the new Z
 After packaging, the maintainer adopts the current local files through one-time directory moves. `data/rasters/` currently points to `/archive/vision/beery/movebench`. On that filesystem, move `studies/` to `releases/1.0.0/studies/`, `human_impact_index/` to `releases/1.0.0/shared/hii/`, and `bioclim/` to `releases/1.0.0/shared/bioclim/`. Keep these as directory renames on that filesystem, without copying file contents.
 
 Install the final release settings, file lists, saved observation tables, and updated study/point/normalization JSONs into that location. Leave the existing raster and point-array files in place. Update configured HII/Bioclim paths and keep `zips_v1.0/` unchanged. Document this maintainer operation; do not build a general migration tool or make staging perform it.
+
+Existing benchmark results need a separate one-time migration because the release, absolute data-root path, and preparation fingerprint now affect run directory names. Existing runs store their resolved settings in `resolved_run.json`; predictions, metrics, training histories, and model checkpoints are stored alongside that file. Reuse those outputs when the underlying experiment and data are unchanged.
+
+The existing results also include records from before earlier benchmark refactors. Inspected examples use `executor` instead of the current implementation field, older MoveFormer method names, and completion summaries without the current `fit_completed` field. An inspected shared-model checkpoint stores weights and descriptions under `state_dict` and `meta`; the current reader expects `model_state`, `model_metadata`, and additional training fields. The one-time script must account for these observed formats as well as the new release fields. Confirm equivalent method mappings against the earlier code, retain the recorded model settings, and fill checkpoint training fields from the saved training summary. Check that converted checkpoints load with the current reader and contain exactly the original weight values. Add a successful-fitting marker only when the old completion record and required saved outputs establish success. Do not mark incomplete runs as completed to make them appear in a figure.
+
+The migration proceeds as follows:
+
+1. Inventory the existing run settings, completion records, and shared-model dependencies without changing them. Establish the data directory used by the old runs; records that omit it cannot establish that fact by themselves. Choose the intended destination release and root, and produce an old-to-new run-directory mapping. Report runs that cannot be matched, missing dependencies, destination collisions, and active jobs. Keep unrelated archived results outside this operation.
+2. Match the saved experiment settings to the intended new run settings. A migration of unchanged unversioned data adds `release: null`, the confirmed absolute data root, and `input_hash: null`. Associating a result with `1.0.0` also requires confirming that its training inputs and evaluation examples match that release, and using the release's saved settings and preparation fingerprint. Compare relevant configuration contents and saved example records, not just filenames or example counts. A matching raster-directory name alone is insufficient. If equivalence cannot be established, retain the original result without relabeling it as a release result.
+3. Calculate new run identifiers with the existing planning code. Process shared training runs before their dependent prediction runs. Update the saved release/root/settings fields, per-study descriptions inside shared jobs, and references to shared training runs. Shared training identifiers also occur in training summaries and inside model checkpoints; update those descriptive fields together while preserving all model weights and numeric training results.
+4. Apply only the reviewed mapping to inactive runs. Save the original JSON records and any checkpoint files that need metadata changes, together with the directory mapping, so the operation can be reversed. Rename run directories on their existing filesystem without copying predictions or histories. Do not overwrite an existing destination. Renaming and editing the records must not invoke training, prediction, or metric recomputation.
+5. Load the migrated results through the normal benchmark code and check run counts, test splits, and scores against the inventory. Verify shared-checkpoint references and unchanged weights. Then rebuild report and figure caches from those results. Retain the mapping and original metadata as the record of this one-time operation.
+
+This migration preserves results; it does not make runs with different model settings, different examples, or missing outputs equivalent. Runs affected by those differences remain explicitly unmatched. Checking whether old runs qualify as `1.0.0` results is part of the migration review, not an assumption made by the installer. No automatic fallback to old run identifiers is needed in the normal benchmark code.
 
 ## 10. Work deferred and assumptions left for review
 

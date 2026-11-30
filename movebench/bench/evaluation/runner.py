@@ -25,6 +25,7 @@ from movebench.trajectories import (
     canonicalize_split_key,
     fit_interval_step_support,
     load_trajectories_csv,
+    read_prepared_steps,
     select_step_starts_with_support,
 )
 
@@ -105,35 +106,42 @@ def _support_rows_for_split(
     split_key: str,
     timescale_key: str,
     selected_splits: list[str] | None = None,
+    release: str | None = None,
+    data_root: str | None = None,
 ) -> tuple[list[dict[str, object]], float]:
-    study_dir = paths.study_dir(str(study_id))
-    trajectories_path = study_dir / "trajectories.csv"
-    df = load_trajectories_csv(trajectories_path)
-    timescale = bench_config.resolve_timescale(str(timescale_key), study_id=str(study_id))
+    study_dir = paths.study_dir(study_id, release=release, root=data_root)
+    timescale = bench_config.resolve_timescale(
+        timescale_key, study_id=study_id, release=release, data_root=data_root
+    )
     plan = timescale["plan"]
-
-    train_df = df[df[SET_COL] == "train"].copy()
-    if len(train_df) == 0:
-        raise ValueError(f"Study {study_id!r} has no train split for support reconstruction")
-    support = fit_interval_step_support(
-        train_df,
-        step_time_s=int(timescale["step_time_s"]),
-        gap_q=float(plan.step_spec.gap_q),
-        step_q=float(plan.step_spec.step_q),
-        max_step_q=float(plan.step_spec.max_step_q),
-        step_multiplier=float(plan.step_spec.step_multiplier),
-    )
-    if selected_splits:
-        requested_df = df[df[SET_COL].isin(list(selected_splits))].copy()
+    if release is not None:
+        steps, support, _ = read_prepared_steps(
+            study_dir, timescale=timescale_key, splits=[split_key]
+        )
     else:
-        requested_df = df[df[SET_COL] == str(split_key)].copy()
-    steps = select_step_starts_with_support(
-        requested_df,
-        step_time_s=int(timescale["step_time_s"]),
-        gap_q=float(plan.step_spec.gap_q),
-        support=support,
-    )
-    steps = steps[steps[SET_COL] == str(split_key)].copy()
+        df = load_trajectories_csv(study_dir / "trajectories.csv")
+        train_df = df[df[SET_COL] == "train"].copy()
+        if len(train_df) == 0:
+            raise ValueError(f"Study {study_id!r} has no train split for support reconstruction")
+        support = fit_interval_step_support(
+            train_df,
+            step_time_s=int(timescale["step_time_s"]),
+            gap_q=float(plan.step_spec.gap_q),
+            step_q=float(plan.step_spec.step_q),
+            max_step_q=float(plan.step_spec.max_step_q),
+            step_multiplier=float(plan.step_spec.step_multiplier),
+        )
+        if selected_splits:
+            requested_df = df[df[SET_COL].isin(list(selected_splits))].copy()
+        else:
+            requested_df = df[df[SET_COL] == str(split_key)].copy()
+        steps = select_step_starts_with_support(
+            requested_df,
+            step_time_s=int(timescale["step_time_s"]),
+            gap_q=float(plan.step_spec.gap_q),
+            support=support,
+        )
+        steps = steps[steps[SET_COL] == str(split_key)].copy()
 
     rows: list[dict[str, object]] = []
     output_hw = tuple(int(v) for v in timescale["output_hw"])
@@ -175,10 +183,15 @@ def _selected_splits_for_split(
     run_payload: dict[str, object],
     split_key: str,
 ) -> list[str] | None:
+    if run_payload.get("release") is not None:
+        return None
     raw_selected_splits = run_payload.get("selected_splits")
     if str(run_payload.get("deepssf_data", "wds")) != "gpu":
         manifest_path = point_store_manifest_path(
-            study_dir=paths.study_dir(str(run_payload["study_id"])),
+            study_dir=paths.study_dir(
+                str(run_payload["study_id"]), release=run_payload.get("release"),
+                root=run_payload.get("data_root"),
+            ),
             split=split_key,
             rasters_hash=str(run_payload["rasters_hash"]),
             sampler_hash=str(run_payload["sampler_hash"]),
@@ -349,6 +362,8 @@ def _score_split(
         raise ValueError("prediction artifact geometry does not match the current contract")
     ordered_rows, buffer_m = _support_rows_for_split(
         study_id=str(run_payload["study_id"]),
+        release=run_payload.get("release"),
+        data_root=run_payload.get("data_root"),
         split_key=str(split_key),
         timescale_key=str(run_payload["timescale"]),
         selected_splits=_selected_splits_for_split(
@@ -362,6 +377,8 @@ def _score_split(
     timescale = bench_config.resolve_timescale(
         str(run_payload["timescale"]),
         study_id=str(run_payload["study_id"]),
+        release=run_payload.get("release"),
+        data_root=run_payload.get("data_root"),
     )
     output_hw = tuple(int(v) for v in timescale["output_hw"])
     expected_pixel_size_m = _support_pixel_size_m(

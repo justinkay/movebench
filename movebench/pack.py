@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from movebench import paths
 from movebench.bench.config import resolve_timescale
 from movebench.datasets.deepssf_wds_cache import (
     build_deepssf_wds_cache,
@@ -12,8 +13,7 @@ from movebench.datasets.deepssf_wds_cache import (
     read_deepssf_wds_manifest_if_complete,
 )
 from movebench.features.points import load_point_store_manifest, point_store_train_stats_path
-from movebench.layers import REGISTRY
-from movebench.layers.config import load_layers_config
+from movebench.release import LATEST_RELEASE
 from movebench.study import (
     Study,
     normalize_split_keys,
@@ -56,13 +56,18 @@ def _expected_cache_hash(
 def _resolve_pack_timescale(
     timescale_key: str,
     *,
-    study_id: str,
+    study: Study,
     layers_config: str | None,
 ) -> dict[str, object]:
-    timescale = dict(resolve_timescale(str(timescale_key), study_id=str(study_id)))
+    timescale = dict(
+        resolve_timescale(
+            timescale_key, study_id=study.study_id,
+            release=study.release, data_root=str(study.data_root),
+        )
+    )
     if layers_config is None:
         return timescale
-    plan = REGISTRY.resolve(load_layers_config(str(layers_config)))
+    plan = study.layer_plan(layers_config, timescale=timescale_key)
     timescale["layers_config"] = str(layers_config)
     timescale["plan"] = plan
     timescale["rasters_hash"] = str(plan.rasters_hash)
@@ -75,6 +80,8 @@ def resolve_pack_jobs(
     studies: list[str],
     timescales: list[str],
     splits: list[str] | None,
+    release: str | None = LATEST_RELEASE,
+    data_root: str | Path | None = None,
     layers_config: str | None = None,
     samples_per_shard: int | None = None,
     spatial_dtype: str | None = None,
@@ -85,6 +92,7 @@ def resolve_pack_jobs(
     resume: bool = True,
     seed: int = 0,
 ) -> list[PackJob]:
+    data_root = paths.data_root(data_root).resolve()
     normalized_splits = (
         None if splits is None else normalize_split_keys(selection_tokens(splits))
     )
@@ -96,8 +104,8 @@ def resolve_pack_jobs(
     }
     jobs: list[PackJob] = []
 
-    for study_id in resolve_study_selection(studies):
-        study = Study(str(study_id))
+    for study_id in resolve_study_selection(studies, release=release, data_root=data_root):
+        study = Study(str(study_id), release=release, data_root=data_root)
         study_splits = normalized_splits
         if study_splits is None:
             study_splits = normalize_split_keys(
@@ -106,9 +114,12 @@ def resolve_pack_jobs(
         for timescale_key in selection_tokens(timescales):
             timescale = _resolve_pack_timescale(
                 str(timescale_key),
-                study_id=str(study_id),
+                study=study,
                 layers_config=layers_config,
             )
+            if release is not None and timescale["preparation"]["status"] == "unsupported":
+                print(f"[pack] Skipping {study_id} {timescale_key}: {timescale['preparation']['reason']}")
+                continue
             options = {
                 key: timescale[key] if value is None else value
                 for key, value in cache_options.items()
@@ -185,6 +196,7 @@ def execute_pack_job(job: PackJob) -> list[tuple[Path, dict[str, Any]]]:
             continue
         overwrite = bool(options["overwrite"]) or (cache_dir / "manifest.json").exists()
         ds_kwargs = {
+            "timescale": job.timescale_key,
             "split": str(split),
             "layers_config": layers_config,
             "sampler_config": job.timescale["sampler"],
@@ -227,6 +239,8 @@ def run_local_pack(
     studies: list[str],
     timescales: list[str],
     splits: list[str] | None,
+    release: str | None = LATEST_RELEASE,
+    data_root: str | Path | None = None,
     layers_config: str | None = None,
     samples_per_shard: int | None = None,
     spatial_dtype: str | None = None,
@@ -241,6 +255,8 @@ def run_local_pack(
         studies=studies,
         timescales=timescales,
         splits=splits,
+        release=release,
+        data_root=data_root,
         layers_config=layers_config,
         samples_per_shard=samples_per_shard,
         spatial_dtype=spatial_dtype,

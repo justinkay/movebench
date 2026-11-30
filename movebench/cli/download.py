@@ -190,6 +190,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
         help="Download rasters for existing local studies via Google Earth Engine.",
         description="Download rasters for existing local studies via Google Earth Engine.",
     )
+    gee_parser.add_argument("--release", default=None, help="Draft version; omitted means unversioned data.")
     gee_parser.add_argument(
         "--layers-config",
         default=argparse.SUPPRESS,
@@ -286,8 +287,8 @@ def run_gee(args: argparse.Namespace) -> int:
     args.n_workers = 32 if args.n_workers is None else args.n_workers
     args.layers_config = args.layers_config or "configs/layers/all.yaml"
 
-    all_names = Study.list_available(release=None)
-    names = resolve_study_selection(args.studies, release=None)
+    all_names = Study.list_available(release=args.release)
+    names = resolve_study_selection(args.studies, release=args.release)
 
     print(f"Studies to download: {len(names)}")
     if args.layers_config:
@@ -308,7 +309,7 @@ def run_gee(args: argparse.Namespace) -> int:
 
         print(f"[{i}/{len(names)}] Downloading {name}...")
         try:
-            study = Study(name, release=None)
+            study = Study(name, release=args.release)
             result = study.download_rasters(
                 layers_config=args.layers_config,
                 splits=args.splits,

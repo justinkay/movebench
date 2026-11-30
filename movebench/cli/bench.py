@@ -9,6 +9,26 @@ import movebench.bench.run_state as bench_run_state
 import movebench.bench.summary as bench_summary
 
 
+def add_data_arguments(parser) -> None:
+    versions = parser.add_mutually_exclusive_group()
+    versions.add_argument(
+        "--release", default=argparse.SUPPRESS,
+        help="Override the experiment's data release.",
+    )
+    versions.add_argument(
+        "--unversioned", dest="release", action="store_const", const=None,
+        default=argparse.SUPPRESS,
+    )
+    parser.add_argument(
+        "--data-root", default=argparse.SUPPRESS,
+        help="Override the experiment's data directory.",
+    )
+
+
+def data_selection(args: argparse.Namespace) -> dict[str, object]:
+    return {key: vars(args)[key] for key in ("release", "data_root") if key in vars(args)}
+
+
 def _render_status_text(snapshot: dict[str, object]) -> str:
     counts = snapshot["counts"]
     lines = [
@@ -47,7 +67,9 @@ def _status_selection_label(studies_override: list[str] | None) -> str:
 
 
 def _command_plan(args: argparse.Namespace) -> int:
-    experiment = bench_planning.load_experiment(args.experiment_module)
+    experiment = bench_planning.load_experiment(
+        args.experiment_module, data_selection=data_selection(args)
+    )
     runs = bench_planning.expand_experiment(experiment, studies_override=args.studies)
     planned_runs = int(len(runs) + len(experiment["blocked"]))
     existing_runs = len(
@@ -67,7 +89,9 @@ def _command_status(args: argparse.Namespace) -> int:
         selections = [list(args.studies)] if args.studies else [["all"], ["mini"]]
         sections = []
         for studies_override in selections:
-            snapshot = bench_planning.status_snapshot(studies_override=studies_override)
+            snapshot = bench_planning.status_snapshot(
+                studies_override=studies_override, data_selection=data_selection(args)
+            )
             sections.append(
                 "\n".join(
                     [
@@ -80,7 +104,9 @@ def _command_status(args: argparse.Namespace) -> int:
         return 0
     if args.format == "html":
         result = bench_report.write_report(
-            status_snapshot=bench_planning.status_snapshot(studies_override=args.studies),
+            status_snapshot=bench_planning.status_snapshot(
+                studies_override=args.studies, data_selection=data_selection(args)
+            ),
             refresh_metrics=False,
             allow_metric_repair=False,
         )
@@ -91,7 +117,7 @@ def _command_status(args: argparse.Namespace) -> int:
 
 def _command_report(args: argparse.Namespace) -> int:
     result = bench_report.write_report(
-        status_snapshot=bench_planning.status_snapshot(),
+        status_snapshot=bench_planning.status_snapshot(data_selection=data_selection(args)),
         refresh_metrics=bool(args.refresh_metrics),
         allow_metric_repair=True,
     )
@@ -113,6 +139,7 @@ def _command_summary(args: argparse.Namespace) -> int:
             bench_summary.render_current_summary(
                 studies_override=studies_override,
                 experiments_override=experiments_override,
+                data_selection=data_selection(args),
             )
         )
         sections.append("\n".join(lines))
@@ -127,6 +154,7 @@ def _command_run(args: argparse.Namespace) -> int:
         methods=args.methods,
         max_runs=args.max_runs,
         rerun=bool(args.rerun),
+        data_selection=data_selection(args),
     )
     print(f"Planned runs: {summary['planned_runs']}")
     print(f"Executed runs: {summary['executed_runs']}")
@@ -185,6 +213,9 @@ def register(subparsers) -> None:
     )
     summary_parser.set_defaults(func=_command_summary)
 
+    for target in (plan_parser, status_parser, report_parser, summary_parser):
+        add_data_arguments(target)
+
     run_parser = bench_subparsers.add_parser("run", help="Execute runnable benchmark runs")
     add_run_arguments(run_parser)
     run_parser.set_defaults(func=_command_run)
@@ -192,6 +223,7 @@ def register(subparsers) -> None:
 
 def add_run_arguments(parser) -> None:
     parser.add_argument("experiment_module")
+    add_data_arguments(parser)
     parser.add_argument(
         "--studies",
         nargs="+",

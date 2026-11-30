@@ -101,7 +101,7 @@ class MoveFormerFullPlannerTest(unittest.TestCase):
         def resolve_studies(_experiment, override=None):
             return list(studies if override is None else override)
 
-        def band_ids(_timescale, _covariates, *, study_id):
+        def band_ids(_timescale, _covariates, *, study_id, **_selection):
             if bands_by_study is None:
                 return ["alphaearth.A00"]
             return list(bands_by_study[study_id])
@@ -147,13 +147,14 @@ class MoveFormerFullPlannerTest(unittest.TestCase):
     def test_cli_all_and_mini_resolve_exact_training_cohorts(self):
         mini_study = MINI_STUDIES[0]
         available = [mini_study, "other-study"]
+        experiment = {"studies": "all", "release": None, "data_root": None}
         with patch("movebench.study._list_available_studies", return_value=available):
             self.assertEqual(
-                bench_planning._resolve_studies({"studies": "all"}, ["all"]),
+                bench_planning._resolve_studies(experiment, ["all"]),
                 available,
             )
             self.assertEqual(
-                bench_planning._resolve_studies({"studies": "all"}, ["mini"]),
+                bench_planning._resolve_studies(experiment, ["mini"]),
                 [mini_study],
             )
 

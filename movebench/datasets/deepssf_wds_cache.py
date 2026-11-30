@@ -36,7 +36,6 @@ import webdataset as wds
 from torch.utils.data import DataLoader, Subset
 from tqdm.auto import tqdm
 
-import movebench.paths as paths
 from movebench.geometry import LOCAL_GEOMETRY
 from movebench.trajectories import canonicalize_split_key
 
@@ -358,7 +357,7 @@ def build_deepssf_wds_cache(
     if progress:
         total = int(n - int(start_idx))
         prefix = "resume_" if int(start_idx) > 0 else ""
-        study_id = str(out_dir).replace(str(paths.studies_root()), "").split("/")[1]
+        study_id = chips.study_dir.name
         it = tqdm(
             loader,
             total=total,

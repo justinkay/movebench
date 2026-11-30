@@ -3,6 +3,7 @@ import argparse
 from pathlib import Path
 import sys
 
+from movebench import paths
 from movebench.cli.extract import add_arguments, normalize_split_values
 from movebench.cli.slurm.common import (
     apply_slurm_config,
@@ -43,9 +44,12 @@ def register(subparsers: argparse._SubParsersAction) -> None:
 
 
 def run(args: argparse.Namespace) -> int:
+    args.data_root = str(paths.data_root(args.data_root).resolve())
     splits = normalize_split_values(args.splits)
     apply_slurm_config(args, command_name="extract", defaults=_SLURM_DEFAULTS)
-    studies = resolve_study_selection(args.studies)
+    studies = resolve_study_selection(
+        args.studies, release=args.release, data_root=args.data_root
+    )
     runs = build_extraction_runs(
         layers_configs=args.layers_configs,
         sampler_configs=args.sampler_configs,
@@ -60,9 +64,10 @@ def run(args: argparse.Namespace) -> int:
     resources = resources_from_args(args)
 
     for study_id, run in requested:
-        study = Study(str(study_id))
+        study = Study(str(study_id), release=args.release, data_root=args.data_root)
         resolved_splits = default_splits(study) if splits is None else splits
         try:
+            study._require_editable()
             complete, _, _ = check_extraction_inputs(
                 study=study,
                 run=run,
@@ -134,7 +139,11 @@ def _worker_args_for_run(
         str(run.sampler_config_path),
         "--n-workers",
         str(int(args.n_workers)),
+        "--data-root",
+        args.data_root,
     ]
+    if args.release is not None:
+        worker_args.extend(["--release", args.release])
     if args.splits:
         worker_args.extend(["--splits", *list(args.splits)])
     if bool(args.no_skip_existing):
