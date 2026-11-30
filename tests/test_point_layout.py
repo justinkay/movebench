@@ -49,9 +49,9 @@ class PointLayoutTest(unittest.TestCase):
             self.assertEqual(
                 entries[0]["relative_path"], "points/train/r/s/shared/shared.npy"
             )
-            self.assertEqual(
-                _extract_entries(Path(directory), None, record, entries, []), (1, [])
-            )
+            completed = []
+            self.assertEqual(_extract_entries(Path(directory), None, record, entries, completed), [])
+            self.assertEqual(completed, [entries[0]["relative_path"]])
             self.assertFalse((Path(directory) / "features").exists())
             self.assertEqual(
                 (Path(directory) / entries[0]["relative_path"]).read_bytes(), b"payload"

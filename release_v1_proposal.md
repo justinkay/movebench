@@ -113,7 +113,7 @@ Use `status: draft` for a working release that can be edited, and `status: final
 
 Resolve the data root in this order: explicit `data_root` or `--data-root`, `MOVEBENCH_DATA_ROOT`, the paths configuration, then `./data`. Preserve `MOVEBENCH_PATHS_CONFIG` and `--paths-config`. An explicitly requested missing configuration file should raise its normal file error. Require HII/Bioclim paths only when those layers are used.
 
-Store release definitions and configuration files under `<data_root>/releases/<version>/`. Download commands install these files automatically along with the requested data. Readers load the settings from that directory; missing files raise normal file errors. Reading installed data does not contact a website.
+Store release definitions and configuration files under `<data_root>/releases/<version>/`. Download commands install these files automatically along with the requested data. Readers load the settings from that directory; missing files raise normal file errors. Reading installed data does not contact a website. For final releases, download selection, layer plans, and raster readers use the saved layer definitions, including band names and supported years. Drafts and unversioned data use the current code definitions.
 
 A `Study` stores the study name, optional release, and optional data root. Look up its paths and release settings when needed. Add `timescale="1h"` to the dataset-reading methods and their `layer_plan`/`layer_io` helpers so they can choose the saved configuration for another interval. For example, `study.issf_dataset(timescale="12h")` uses that release's twelve-hour settings, including the marine settings for a marine study. Keep the existing method names.
 
@@ -150,7 +150,7 @@ Allow `--studies` and `--timescales` to limit a staging run, including small tes
 
 Staging writes `status: draft` automatically and refuses to overwrite a final release. `--studies` accepts study IDs, and `--timescales` accepts interval names, separated by spaces or commas. To refresh an edited draft, pass its own `release.yaml` as `--recipe` and its `studies/` directory as `--input-dir`. The script then uses the edited observations and saved settings already in that draft. Each study manifest lists exactly the requested intervals; earlier files outside the recorded scope are left in place and must not be packaged.
 
-The script saves the used layer definitions, including inputs to derived layers, under `layer_definitions` in `release.yaml`, and the existing geometry identifier under `geometry`. Each available interval's study-manifest record receives the `input_hash` described in section 7. The v1 recipe intentionally omits `publication_url` until the publication location is confirmed.
+The script saves the used layer definitions, including inputs to derived layers, under `layer_definitions` in `release.yaml`, and the existing geometry identifier under `geometry`. The step-writing function writes the observation-pair CSV and returns its preparation record; staging collects the records and writes each study description once. Each available interval's study-manifest record receives the `input_hash` described in section 7. The v1 recipe intentionally omits `publication_url` until the publication location is confirmed.
 
 `finalize_release.py` reads the staged records and packages the accepted files supplied by the maintainer:
 

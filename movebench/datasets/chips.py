@@ -32,7 +32,7 @@ from movebench.geometry import (
 from movebench.layers.constants import WGS84_CRS
 from movebench.layers.io import LayerIO
 from movebench.layers.plan import LayerPlan
-from movebench.layers.registry import REGISTRY, LayerRegistry
+from movebench.layers.registry import LayerRegistry
 from movebench.rasters import Raster, reproject_multipart_to_meters
 from movebench.trajectories import (
     LAT_COL,
@@ -99,13 +99,12 @@ class ChipDataset(Dataset):
         mode: Literal["points", "steps"] = "points",
         selected_splits: list[str] | None = None,
         prepared_timescale: str | None = None,
-        registry: LayerRegistry = REGISTRY,
+        registry: LayerRegistry | None = None,
     ) -> None:
         self.study_dir = Path(study_dir)
         self.trajectories_path = Path(trajectories_path)
         self.split = str(split)
         self.plan = plan
-        self.registry = registry
         try:
             oh, ow = output_hw
         except Exception as e:
@@ -126,8 +125,9 @@ class ChipDataset(Dataset):
             raise ValueError(f"Unknown mode={mode!r} (expected 'points' or 'steps')")
 
         self.io = LayerIO(
-            study_dir=self.study_dir, plan=self.plan, registry=self.registry
+            study_dir=self.study_dir, plan=self.plan, registry=registry
         )
+        self.registry = self.io.registry
         if self.normalize:
             if self.sampler_config is None:
                 raise ValueError(

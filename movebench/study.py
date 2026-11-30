@@ -9,7 +9,7 @@ from movebench.features.config import SamplerConfig, load_sampler_config
 from movebench.layers import REGISTRY
 from movebench.layers.config import _format_slug_duration, load_layers_config
 from movebench.layers.plan import LayerPlan
-from movebench.release import LATEST_RELEASE, load_release
+from movebench.release import LATEST_RELEASE, load_release, release_layer_registry
 from movebench.trajectories import (
     SET_COL,
     canonicalize_split_key,
@@ -305,6 +305,11 @@ class Study:
         *,
         timescale: str = "1h",
     ) -> LayerPlan:
+        definition = None
+        if self.release is not None:
+            config_dir, definition = load_release(
+                self.release, data_root=self.data_root
+            )
         if layers_config is None:
             if self.release is None:
                 layers_config = "configs/layers/all.yaml"
@@ -314,15 +319,12 @@ class Study:
                     )
                     layers_config = f"configs/layers/{prefix}_{timescale}_{timescale}.yaml"
             else:
-                config_dir, definition = load_release(
-                    self.release, data_root=self.data_root
-                )
                 settings = definition["timescales"][timescale]
                 marine = definition.get("named_sets", {}).get("marine", [])
                 key = "marine_layers_config" if self.study_id in marine else "layers_config"
                 layers_config = config_dir / settings[key]
         cfg = load_layers_config(layers_config)
-        return REGISTRY.resolve(cfg)
+        return release_layer_registry(definition).resolve(cfg)
 
     def layer_io(
         self, layers_config: str | Path | None = None, *, timescale: str = "1h"

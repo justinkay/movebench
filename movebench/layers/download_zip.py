@@ -21,8 +21,8 @@ from movebench.download_reports import _write_json_atomic
 from movebench.features.points import point_store_dir, point_store_train_stats_path
 from movebench.layers.config import load_layers_config
 from movebench.layers.io import _clamp_year
-from movebench.layers.registry import LayerRegistry, LayerSpec
-from movebench.release import LATEST_RELEASE, load_release
+from movebench.layers.registry import LayerRegistry
+from movebench.release import LATEST_RELEASE, load_release, release_layer_registry
 from movebench.study import resolve_study_selection, selection_tokens
 from movebench.trajectories import canonicalize_split_key, read_prepared_steps
 
@@ -245,9 +245,9 @@ def _extract_entries(
     *,
     range_workers: int = 1,
     range_prefetch_chunks: int | None = None,
-) -> tuple[int, list[dict[str, object]]]:
+) -> list[dict[str, object]]:
     if not pending:
-        return 0, []
+        return []
     reader = _RangeReader(
         session=session,
         url=str(archive["content_url"]),
@@ -309,7 +309,7 @@ def _extract_entries(
                         )
     finally:
         reader.close()
-    return len(completed), failures
+    return failures
 
 
 def _install_files(
@@ -360,7 +360,7 @@ def _install_files(
                 pending.append(entry)
         completed = []
         try:
-            _, failures = _extract_entries(
+            failures = _extract_entries(
                 directory, session, archive, pending, completed, range_workers=range_workers
             )
         finally:
@@ -444,10 +444,13 @@ def _download_rasters(
     tile_layers = sorted(
         layer for layer in required if registry.get(layer).source == "gee_tile"
     )
-    wanted.update(
-        name for name in files
-        if any(name.startswith(f"{prefix}/tiles/{layer}/") for layer in tile_layers)
-    )
+    for layer in tile_layers:
+        layer_files = {
+            name for name in files if name.startswith(f"{prefix}/tiles/{layer}/")
+        }
+        if not any(name.endswith(".tif") for name in layer_files):
+            print(f"INFO {study_dir.name} {layer}: No tile files listed for this layer.")
+        wanted.update(layer_files)
     _install_files(
         study_dir, session, {name: files[name] for name in sorted(wanted)},
         range_workers=range_workers,
@@ -522,9 +525,7 @@ def download_release(
             name: {"archive": urljoin(base_url, f"{release}/trajectories.zip"), "member": name}
             for name in sorted(configs)
         }, range_workers=range_workers)
-        registry = LayerRegistry({
-            name: LayerSpec(**spec) for name, spec in definition["layer_definitions"].items()
-        })
+        registry = release_layer_registry(definition)
         shared = set()
         any_failed = False
         for name in names:

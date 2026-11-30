@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -119,7 +119,7 @@ class ReleaseDownloadTest(unittest.TestCase):
             "location-long": [0., 0., 30.], "location-lat": [0.] * 3,
             "set": definition["splits"],
         }).to_csv(self.study_dir / "trajectories.csv", index=False)
-        (self.study_dir / "manifest.json").write_text(json.dumps({"study_id": "land"}))
+        manifest = {"study_id": "land", "preparation": {}}
         raw = self.draft / "studies" / "raw-only"
         raw.mkdir()
         (raw / "trajectories.csv").write_bytes((self.study_dir / "trajectories.csv").read_bytes())
@@ -148,7 +148,7 @@ class ReleaseDownloadTest(unittest.TestCase):
                 "individual-local-identifier": "a",
             })
             sampler = {**asdict(self.sampler), "empirical_lengths_m": [100.], "empirical_turns_rad": [0.]}
-            write_prepared_steps(
+            manifest["preparation"][interval] = write_prepared_steps(
                 self.study_dir, timescale=interval, steps=steps, step_spec=plan.step_spec,
                 support=IntervalStepSupport(IntervalGapCutoffs({}, None), 500.),
                 selected_splits=definition["splits"], sampler=sampler,
@@ -193,7 +193,6 @@ class ReleaseDownloadTest(unittest.TestCase):
                             "max_lon": longitude + 1, "min_lat": -1, "max_lat": 1}})
                         raster_members[f"{prefix}/tiles/{layer}/{name}"] = tiff_bytes(len(REGISTRY.get(layer).bands))
                     raster_members[f"{prefix}/tiles/{layer}/index{suffix}.json"] = json.dumps({"tiles": tiles})
-        manifest = json.loads((self.study_dir / "manifest.json").read_text())
         manifest["preparation"]["7d"] = {"status": "unsupported", "reason": "Too few observations."}
         for interval in ("1h", "12h"):
             manifest["preparation"][interval]["input_hash"] = f"saved-{interval}"
@@ -306,11 +305,12 @@ class ReleaseDownloadTest(unittest.TestCase):
             with memory.open() as raster:
                 self.assertEqual(raster.count, len(REGISTRY.get("landsat").bands))
         study = Study("land", release="1.0.0", data_root=self.destination)
-        reader = study.layer_io()
+        plan = study.layer_plan()
         with (
             patch("movebench.layers.io.paths.paths_config", side_effect=AssertionError("Global paths used")),
             patch("movebench.layers.io.yaml.safe_load", wraps=yaml.safe_load) as read_settings,
         ):
+            reader = LayerIO(study_dir=study.study_dir, plan=plan)
             for _ in range(2):
                 for layer, count in (("hii", 1), ("bioclim", 19)):
                     loaded = reader.load_layer(layer, bounds_latlon=(-.1, -.1, .1, .1), timestamp=pd.Timestamp("2021-01-01"))
@@ -322,6 +322,30 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.assertEqual(len(list((shared / "bioclim").glob("*.tif"))), 19)
         self.assertTrue((self.installed.parent.parent / "files/land.csv.gz").exists())
         self.assertTrue((self.installed.parent.parent / "files/shared.csv.gz").exists())
+
+    def test_final_release_readers_keep_saved_layer_definitions_after_code_changes(self):
+        changed_layers = {
+            "dem": replace(REGISTRY.get("dem"), bands=["renamed_elevation"]),
+            "hii": replace(REGISTRY.get("hii"), year_bounds=(2015, 2024)),
+        }
+        with patch.dict(REGISTRY._layers, changed_layers):
+            for kind, layer in (("points", "dem"), ("rasters", "hii,dem")):
+                self.assertEqual(download_release(**self.options, kind=kind, timescales="1h",
+                                 splits="test_temporal", layers=layer), 0, self.output.getvalue())
+            study = Study("land", release="1.0.0", data_root=self.destination)
+            dataset = study.issf_dataset(split="test_temporal", subset_env_layers=["dem"])
+            env, _ = dataset.reader.load_env_valid_rows(band_ids=["dem.elevation"], row_idxs=[0])
+            torch.testing.assert_close(env, torch.full((1, 1, 2), 3.))
+            raster = study.layer_io().load_layer(
+                "hii", bounds_latlon=(-.1, -.1, .1, .1), timestamp=pd.Timestamp("2021-01-01")
+            )
+            np.testing.assert_array_equal(raster.array, np.ones_like(raster.array))
+            layers_config = self.root / "hii-dem.yaml"
+            layers_config.write_text("layers: [hii, dem]\nraster_params:\n  buffer:\n    step_time: 1h\n")
+            chips = study.chip_dataset(layers_config=layers_config, mode="steps",
+                                      split="test_temporal", output_hw=(5, 5), normalize=False)
+            self.assertEqual(chips.registry.get("hii").year_bounds, [2015, 2020])
+            self.assertIs(chips.registry, chips.io.registry)
 
     def test_unversioned_shared_paths_are_loaded_once_when_first_needed(self):
         shared_paths = {

@@ -58,9 +58,7 @@ def write_prepared_steps(
     sampler_hash: str,
     rasters_hash: str,
 ) -> dict[str, Any]:
-    """Save selected steps and metadata, using sampler from serialize_sampler_state."""
-    manifest_path = study_dir / "manifest.json"
-    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    """Write the selected steps and return their preparation record."""
     steps_path = study_dir / f"steps-{timescale}.csv"
     steps.to_csv(steps_path, index=False)
     gaps = support.gap_cutoffs
@@ -83,10 +81,6 @@ def write_prepared_steps(
         "rasters_hash": rasters_hash,
         "split_counts": steps[SET_COL].value_counts().to_dict(),
     }
-    manifest.setdefault("preparation", {})[timescale] = preparation
-    manifest_path.write_text(
-        json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
     return preparation
 
 

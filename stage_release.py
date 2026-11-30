@@ -109,7 +109,6 @@ def stage_release(
         manifest = json.loads((source_dir / "manifest.json").read_text(encoding="utf-8"))
         manifest["preparation"] = {}
         manifest_path = study_dir / "manifest.json"
-        manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         observations = load_trajectories_csv(destination)
 
         for timescale in timescales:

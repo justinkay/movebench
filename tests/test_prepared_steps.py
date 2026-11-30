@@ -82,7 +82,16 @@ class PreparedStepsTest(unittest.TestCase):
             sampler_hash=sampler_hash,
             rasters_hash="fixture-rasters",
         )
-        self.record = write_prepared_steps(self.study_dir, **self.write_args)
+        self.record = self._write_steps()
+
+    def _write_steps(self, **changes):
+        args = {**self.write_args, **changes}
+        record = write_prepared_steps(self.study_dir, **args)
+        manifest_path = self.study_dir / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest.setdefault("preparation", {})[args["timescale"]] = record
+        manifest_path.write_text(json.dumps(manifest))
+        return record
 
     def test_round_trip_preserves_preparation_without_selecting_or_fitting(self):
         with (
@@ -155,10 +164,7 @@ class PreparedStepsTest(unittest.TestCase):
                         self.support.max_step_length_m, np.inf
                     ),
                 )
-                write_prepared_steps(
-                    self.study_dir,
-                    **{**self.write_args, "support": support, "timescale": "12h"},
-                )
+                self._write_steps(support=support, timescale="12h")
                 _, restored, _ = read_prepared_steps(self.study_dir, timescale="12h")
                 self.assertEqual(restored, support)
                 self.assertEqual(list(restored.gap_cutoffs.per_individual), [7, "7"])
@@ -175,7 +181,7 @@ class PreparedStepsTest(unittest.TestCase):
                 steps["point_id_start"] += 2**53
                 steps["point_id_end"] += 2**53
                 steps[INDIVIDUAL_COL] = animal
-                write_prepared_steps(self.study_dir, **{**self.write_args, "steps": steps})
+                self._write_steps(steps=steps)
                 restored, _, _ = read_prepared_steps(self.study_dir, timescale="1h")
                 steps[INDIVIDUAL_COL] = expected_id
                 pd.testing.assert_frame_equal(restored, steps, check_exact=True)
@@ -209,10 +215,7 @@ class PreparedStepsTest(unittest.TestCase):
                 if kind == "parametric":
                     self.assertEqual(state["gamma_used"], len(fit_lengths) > 1)
                     self.assertTrue(state["vonmises_used"])
-                write_prepared_steps(
-                    self.study_dir,
-                    **{**self.write_args, "sampler": saved, "sampler_hash": sampler_hash},
-                )
+                self._write_steps(sampler=saved, sampler_hash=sampler_hash)
                 with (
                     patch.object(points.stats.gamma, "fit", side_effect=AssertionError),
                     patch.object(points.stats.vonmises, "fit", side_effect=AssertionError),

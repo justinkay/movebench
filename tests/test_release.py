@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -9,6 +10,7 @@ import yaml
 from movebench import paths, release
 from movebench.datasets import chips, deepssf, moveformer, ssf
 from movebench.features.config import SamplerConfig
+from movebench.layers import REGISTRY
 from movebench.study import (
     MARINE_STUDIES,
     MINI_STUDIES,
@@ -172,6 +174,17 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual(io.plan.step_spec.step_time_s, 43200)
                     with self.assertRaises(KeyError):
                         study.layer_plan(timescale="7d")
+
+    def test_draft_and_unversioned_readers_use_current_layer_definitions(self):
+        for directory in (self.data_root, self.first):
+            self._install_study(directory)
+        changed_dem = replace(REGISTRY.get("dem"), bands=["new_elevation"])
+        with patch.dict(REGISTRY._layers, {"dem": changed_dem}):
+            for version in (None, "1.0.0"):
+                study = Study("land", release=version, data_root=self.data_root)
+                reader = study.layer_io(self.first / "layers-1h.yaml")
+                self.assertEqual(reader.plan.band_ids_in_order(), ["dem.new_elevation"])
+                self.assertEqual(reader.registry.get("dem"), changed_dem)
 
     def test_dataset_methods_receive_release_directory_layers_and_sampler(self):
         self._install_study(self.first, "sea")

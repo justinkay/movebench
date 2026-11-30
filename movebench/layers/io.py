@@ -18,12 +18,13 @@ from movebench import paths
 import movebench.layers.derived as derived
 from movebench.layers.constants import GEE_NODATA_SENTINEL, WGS84_CRS
 from movebench.layers.plan import LayerPlan
-from movebench.layers.registry import REGISTRY, LayerRegistry
+from movebench.layers.registry import LayerRegistry
 from movebench.rasters import (
     Raster,
     read_geotiff,
     read_geotiff_window,
 )
+from movebench.release import release_layer_registry
 
 
 def _copy_first_valid_gee_tile(
@@ -62,11 +63,15 @@ class LayerIO:
     """
 
     def __init__(
-        self, study_dir: Path, plan: LayerPlan, registry: LayerRegistry = REGISTRY
+        self, study_dir: Path, plan: LayerPlan, registry: LayerRegistry | None = None
     ):
         self.study_dir = Path(study_dir)
         self.plan = plan
-        self.registry = registry
+        self.registry = (
+            release_layer_registry(self._release_definition)
+            if registry is None
+            else registry
+        )
 
         self._tile_index_cache: dict[tuple[str, int | None], dict[str, Any]] = {}
         self._tile_index_years_cache: dict[str, list[int]] = {}
@@ -483,13 +488,18 @@ class LayerIO:
         )
 
     @cached_property
-    def _shared_paths(self) -> dict[str, str | Path]:
+    def _release_definition(self) -> dict[str, Any] | None:
         release_dir = self.study_dir.parent.parent
         if release_dir.parent.name == "releases":
-            definition = yaml.safe_load((release_dir / "release.yaml").read_text())
+            return yaml.safe_load((release_dir / "release.yaml").read_text())
+        return None
+
+    @cached_property
+    def _shared_paths(self) -> dict[str, str | Path]:
+        if self._release_definition is not None:
             return {
-                name: release_dir / source["path"]
-                for name, source in definition["shared_sources"].items()
+                name: self.study_dir.parent.parent / source["path"]
+                for name, source in self._release_definition["shared_sources"].items()
             }
         return paths.paths_config()
 
