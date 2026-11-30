@@ -113,7 +113,7 @@ Use `status: draft` for a working release that can be edited, and `status: final
 
 Resolve the data root in this order: explicit `data_root` or `--data-root`, `MOVEBENCH_DATA_ROOT`, the paths configuration, then `./data`. Preserve `MOVEBENCH_PATHS_CONFIG` and `--paths-config`. An explicitly requested missing configuration file should raise its normal file error. Require HII/Bioclim paths only when those layers are used.
 
-Keep the small published definitions and configuration files in the Python package under `movebench/releases/<version>/`. A local release directory can supply its own definition. Readers must not contact a website to discover a release or download missing data automatically.
+Store release definitions and configuration files under `<data_root>/releases/<version>/`. Download commands install these files automatically along with the requested data. Readers load the settings from that directory; missing files raise normal file errors. Reading installed data does not contact a website.
 
 A `Study` stores the study name, optional release, and optional data root. Look up its paths and release settings when needed. Add `timescale="1h"` to the dataset-reading methods and their `layer_plan`/`layer_io` helpers so they can choose the saved configuration for another interval. For example, `study.issf_dataset(timescale="12h")` uses that release's twelve-hour settings, including the marine settings for a marine study. Keep the existing method names.
 
@@ -142,11 +142,15 @@ Create `configs/releases/1.0.0.yaml` with these fields. Relative input filenames
 | `sampler_config` | `../samplers/issf_defaults.yaml`. |
 | `splits` | `train`, `test_temporal`, `test_individual`, in that order. |
 | `unsupported` | A mapping from study ID to interval to reason, with exactly the 21 entries in section 11. |
-| `shared_sources` | HII and Bioclim input directories from the maintainer's paths configuration, with a maintainer-assigned source revision for each. |
+| `shared_sources` | `hii` and `bioclim`, each with a `path` copied from the maintainer's paths configuration and a `revision`, initially `1`. Relative paths resolve against the recipe's directory. Staging records the absolute locations without opening those directories. |
 | `raster_revision`, `point_revision` | Integers, initially `1`. These describe changes to data preparation, as explained in section 7. |
 | `publication_url` | The maintainer's publication base URL. It may be omitted for local preparation tests. |
 
 Allow `--studies` and `--timescales` to limit a staging run, including small test datasets. They specify the complete scope of that staged release, not changes to a previous release. Finalization uses that recorded scope. Rerunning staging repeats the selected preparation and replaces its small outputs; it does not record checkpoints or touch rasters, point arrays, caches, or benchmark runs.
+
+Staging writes `status: draft` automatically and refuses to overwrite a final release. `--studies` accepts study IDs, and `--timescales` accepts interval names, separated by spaces or commas. To refresh an edited draft, pass its own `release.yaml` as `--recipe` and its `studies/` directory as `--input-dir`. The script then uses the edited observations and saved settings already in that draft. Each study manifest lists exactly the requested intervals; earlier files outside the recorded scope are left in place and must not be packaged.
+
+The script saves the used layer definitions, including inputs to derived layers, under `layer_definitions` in `release.yaml`, and the existing geometry identifier under `geometry`. Each available interval's study-manifest record receives the `input_hash` described in section 7. The v1 recipe intentionally omits `publication_url` until the publication location is confirmed.
 
 `finalize_release.py` reads the staged records and packages the accepted files supplied by the maintainer:
 
@@ -171,7 +175,7 @@ Create the following new files:
 | `shared.zip` | The required HII/Bioclim rasters, read directly from the configured source directories. |
 | `files/<study>.csv.gz` | The complete list of published files for that study and where to download each one. |
 | `files/shared.csv.gz` | The equivalent list for the shared environmental rasters. |
-| `release.yaml` and configuration YAMLs | Small standalone copies for publication and inclusion in the Python package. |
+| `release.yaml` and configuration YAMLs | Small standalone copies published alongside the ZIPs. |
 
 All new ZIPs use `ZIP_STORED`, meaning no compression, so the existing download approach can read individual files. ZIP creation does require reading the new archive contents and enough space for the archive files. It does not require a second extracted data tree.
 
@@ -212,7 +216,7 @@ movebench download rasters --release 1.0.0 --studies mini \
 
 Omitted release means the package default. Omitted filters mean all applicable entries in the release. The trajectories command installs `trajectories.csv`, all saved `steps-*.csv` files, and study descriptions for the selected studies; its files are small enough that it does not need interval or layer filtering. Keep `--data-root`, `--paths-config`, existing selection parsing, and the existing named study groups. Accept `ndvi` as an alias for `landsat_ndvi` without creating a general alias system.
 
-Select studies from the release definition even when nothing has been downloaded yet. Point and raster commands install the release settings and study records they need, so users do not have to run the trajectories command first. Report known unavailable study/interval combinations using their saved reasons.
+Each download command automatically installs the release definition and settings, then uses them to select the requested studies and files. Point and raster commands also install the study records they need, so users do not have to run the trajectories command first. Report known unavailable study/interval combinations using their saved reasons.
 
 For rasters, use the saved start observation IDs to select the requested training/test rows. Download the required chip groups and any input layers needed to calculate a requested derived layer. A chip is the existing raster image around an observation; a group may contain several bands in one TIFF. Download that TIFF intact. For larger tiled rasters, use the existing tile indexes, years, and query-bound calculations to select the files covering the requested observations. Do not change Google Earth Engine requests, tile numbering, or raster-generation code.
 
@@ -264,7 +268,7 @@ Work in `trajectories.py`, `features/points.py`, and only the sampler-restoratio
 
 **Step 2: Resolve release directories and configurations.**
 
-Add the small definition-loading functions in `release.py`; update `paths.py`, `Study`, and study-set lookup. Check two local fixture releases and explicit unversioned data, root overrides, unavailable releases, and study selection before download. Keep the shipped default unversioned during implementation.
+Add the small definition-loading functions in `release.py`; update `paths.py`, `Study`, and study-set lookup. Check two local fixture releases and explicit unversioned data, root overrides, unavailable releases, and study selection when the settings are installed but the study data is not. Keep the shipped default unversioned during implementation.
 
 **Step 3: Add staging for a complete selected scope.**
 
@@ -286,13 +290,13 @@ Update `cli/download.py` and the selection/installation parts of `layers/downloa
 
 Update `bench/config.py`, `bench/artifacts.py`, `bench/evaluation/runner.py`, and the planning/run/summary code where paths or job identities are resolved. Update `pack.py`, its CLI and Slurm worker arguments, and the existing cache helper's study-directory assumption. Check that two releases produce their own saved counts and evaluation answers; a queued job retains its release after the package default changes; and a small released study can be packed. Make the narrow changes that keep ingestion and data-generation commands explicitly unversioned.
 
-**Step 8: Package definitions, document, and verify the installed package.**
+**Step 8: Document and verify the installed package.**
 
-Add the final small YAML files to package data, preserving existing benchmark assets. Update the README and getting-started commands. Build/install the wheel into a temporary location and load a tiny release fixture outside the checkout without repository configuration files or network access. Run the relevant existing CLI, dataset, packing, and benchmark checks once. Do not launch full preparation, Google Earth Engine, training, or upload jobs as verification.
+Update the README and getting-started commands. Build/install the wheel into a temporary location and load a tiny release fixture with its settings in the selected data directory, outside the checkout and without repository configuration files or network access. Run the relevant existing CLI, dataset, packing, and benchmark checks once. Do not launch full preparation, Google Earth Engine, training, or upload jobs as verification.
 
 ## 9. Maintainer publication and existing local data
 
-The maintainer prepares the full recipe, runs packaging, and publishes the new ZIPs, file lists, and definitions. Verify a real selected download that combines the original raster archives with the new files. Only then include the final definitions in the distributed package and set `LATEST_RELEASE` to `"1.0.0"`. Python package versions and data release versions remain independent.
+The maintainer prepares the full recipe, runs packaging, and publishes the new ZIPs, file lists, and definitions. Verify a real selected download that combines the original raster archives with the new files. Only then set `LATEST_RELEASE` to `"1.0.0"`. Python package versions and data release versions remain independent.
 
 After packaging, the maintainer adopts the current local files through one-time directory moves. `data/rasters/` currently points to `/archive/vision/beery/movebench`. On that filesystem, move `studies/` to `releases/1.0.0/studies/`, `human_impact_index/` to `releases/1.0.0/shared/hii/`, and `bioclim/` to `releases/1.0.0/shared/bioclim/`. Keep these as directory renames on that filesystem, without copying file contents.
 

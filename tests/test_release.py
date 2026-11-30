@@ -24,13 +24,11 @@ class ReleaseTest(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
         self.data_root = self.directory / "data"
-        self.packaged = self.directory / "package" / "releases"
         self.repo = self.directory / "repo"
         self.repo.mkdir()
         for context in (
             patch.dict(os.environ),
             patch.object(paths, "repo_root", return_value=self.repo),
-            patch.object(release, "PACKAGED_RELEASES_DIR", self.packaged),
         ):
             context.start()
             self.addCleanup(context.stop)
@@ -100,7 +98,7 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             paths.data_root()
 
-    def test_study_selection_uses_release_definitions_before_download(self):
+    def test_study_selection_uses_local_settings_before_study_data_is_downloaded(self):
         self.assertFalse((self.first / "studies").exists())
         for version, marine in (("1.0.0", "sea"), ("1.1.0", "land")):
             with self.subTest(version=version):
@@ -250,27 +248,12 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual("bathymetry" in plan.layers_in_order, name != "land")
                     self.assertEqual(ctor.call_args.kwargs["study_dir"], study.study_dir)
 
-    def test_package_definitions_work_and_local_definitions_take_precedence(self):
-        packaged = self.packaged / "2.0.0"
-        self._write_release(packaged, "2.0.0", marine="sea", candidates=13)
-        options = {"release": "2.0.0", "data_root": self.data_root}
-        self.assertEqual(resolve_study_selection("marine", **options), ["sea"])
-        local = self.data_root / "releases" / "2.0.0"
-        self._install_study(local)
-        study = Study("land", **options)
-        with patch.object(ssf, "iSSFDataset") as ctor:
-            study.issf_dataset()
-            self.assertEqual(ctor.call_args.kwargs["sampler_config"].num_candidates, 13)
-            self.assertEqual(ctor.call_args.kwargs["plan"].layers_in_order, ["dem"])
-        self._write_release(local, "2.0.0", marine="land", candidates=19)
-        self.assertEqual(resolve_study_selection("marine", **options), ["land"])
-        with patch.object(ssf, "iSSFDataset") as ctor:
-            Study("land", **options).issf_dataset()
-            self.assertEqual(ctor.call_args.kwargs["sampler_config"].num_candidates, 19)
-            self.assertEqual(ctor.call_args.kwargs["plan"].layers_in_order, ["hii"])
-        (local / "marine-layers-1h.yaml").unlink()
+    def test_missing_saved_layer_settings_raise(self):
+        self._install_study(self.first, "sea")
+        study = Study("sea", release="1.0.0", data_root=self.data_root)
+        (self.first / "marine-layers-1h.yaml").unlink()
         with self.assertRaises(FileNotFoundError):
-            Study("land", **options).layer_plan()
+            study.layer_plan()
 
     def test_missing_or_mismatched_release_never_uses_other_data(self):
         self._install_study(self.data_root)
@@ -279,7 +262,6 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             resolve_study_selection("all", release="missing", data_root=self.data_root)
         (self.first / "release.yaml").write_text("release: 'wrong'\n")
-        self._write_release(self.packaged / "1.0.0", "1.0.0", marine="sea", candidates=7)
         with self.assertRaisesRegex(ValueError, "describes 'wrong'"):
             Study("land", release="1.0.0", data_root=self.data_root)
         with self.assertRaisesRegex(ValueError, "not in release"):

@@ -59,7 +59,6 @@ where = ["."]
 include = ["movebench*"]
 
 [tool.setuptools.package-data]
-"movebench" = ["releases/*/*.yaml"]
 "movebench.bench" = ["assets/*.csv", "assets/*.npz"]
 
 [tool.ruff]
