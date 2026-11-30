@@ -47,9 +47,23 @@ class CliWorkflowTest(unittest.TestCase):
             self.assertEqual(study.download_rasters.call_args.kwargs["n_workers"], 4)
 
     def test_download_defaults_and_failure_exit(self):
-        with patch.object(download, "download_public_studies", return_value=0) as public:
-            self.assertEqual(main(["download"]), 0)
-            self.assertEqual(public.call_args.kwargs["range_workers"], 1)
+        with self.assertRaises(SystemExit) as missing_command:
+            main(["download"])
+        self.assertEqual(missing_command.exception.code, 2)
+        with patch.object(download, "download_release", return_value=0) as public:
+            for kind in ("trajectories", "points", "rasters"):
+                self.assertEqual(main(["download", kind, "--release", "1.0.0", "--studies", "mini"]), 0)
+                self.assertEqual(public.call_args.kwargs["kind"], kind)
+                self.assertEqual(public.call_args.kwargs["release"], "1.0.0")
+                self.assertEqual(public.call_args.kwargs["studies"], ["mini"])
+                self.assertEqual(public.call_args.kwargs["range_workers"], 1)
+            self.assertEqual(main(["download", "points", "--timescales", "1h,12h",
+                                   "--splits", "train", "--layers", "ndvi,dem"]), 0)
+            self.assertEqual(public.call_args.kwargs["timescales"], ["1h,12h"])
+            self.assertEqual(public.call_args.kwargs["splits"], ["train"])
+            self.assertEqual(public.call_args.kwargs["layers"], ["ndvi,dem"])
+            public.side_effect = ValueError("Unavailable release")
+            self.assertEqual(main(["download", "points"]), 2)
         study = Mock()
         with (
             patch.object(download, "Study", return_value=study) as study_type,

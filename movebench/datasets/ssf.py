@@ -11,61 +11,16 @@ from torch.utils.data import DataLoader, Dataset, Subset
 
 from movebench.datasets.types import DataSplit
 from movebench.features.config import SamplerConfig
-from movebench.features.normalization import load_points_normalization_mean_std
+from movebench.features.normalization import (
+    load_movement_stats,
+    load_points_normalization_mean_std,
+)
 from movebench.features.points import (
     PointStoreReader,
     load_point_store_manifest,
     resolve_sampler_hash,
 )
 from movebench.layers.plan import Channel, LayerPlan
-
-
-def _movement_stats_from_reader(reader: PointStoreReader) -> dict[str, float]:
-    sl_sum = 0.0
-    sl_sumsq = 0.0
-    log_sum = 0.0
-    log_sumsq = 0.0
-    cos_sum = 0.0
-    cos_sumsq = 0.0
-    count = 0
-    for block in reader.iter_row_blocks(
-        band_ids=None,
-        shared_keys=["step_length_m", "turn_angle_rad"],
-        block_size=2048,
-    ):
-        sl = block["step_length_m"][:, -1].to(dtype=torch.float64)
-        ta = block["turn_angle_rad"][:, -1].to(dtype=torch.float64)
-        log_sl = torch.log(sl + 1e-8)
-        cos_ta = torch.cos(ta)
-        sl_sum += float(sl.sum().item())
-        sl_sumsq += float((sl * sl).sum().item())
-        log_sum += float(log_sl.sum().item())
-        log_sumsq += float((log_sl * log_sl).sum().item())
-        cos_sum += float(cos_ta.sum().item())
-        cos_sumsq += float((cos_ta * cos_ta).sum().item())
-        count += int(sl.shape[0])
-    if count == 0:
-        raise ValueError("Cannot compute movement stats from an empty point store")
-
-    def _finalize(total: float, total_sq: float) -> tuple[float, float]:
-        mean = total / float(count)
-        var = (total_sq / float(count)) - (mean * mean)
-        std = math.sqrt(max(var, 0.0))
-        if not math.isfinite(std) or std < 1e-8:
-            std = 1.0
-        return float(mean), float(std)
-
-    sl_mean, sl_std = _finalize(sl_sum, sl_sumsq)
-    log_sl_mean, log_sl_std = _finalize(log_sum, log_sumsq)
-    cos_ta_mean, cos_ta_std = _finalize(cos_sum, cos_sumsq)
-    return {
-        "sl_mean": sl_mean,
-        "sl_std": sl_std,
-        "log_sl_mean": log_sl_mean,
-        "log_sl_std": log_sl_std,
-        "cos_ta_mean": cos_ta_mean,
-        "cos_ta_std": cos_ta_std,
-    }
 
 
 def _subset_plan_env_channels(
@@ -195,18 +150,13 @@ class iSSFDataset(Dataset):
             self._std = None
 
         if self.normalize_movement:
-            if movement_stats is not None:
-                self._movement_stats = dict(movement_stats)
-            else:
-                train_store_dir, train_manifest = load_point_store_manifest(
+            if movement_stats is None:
+                movement_stats = load_movement_stats(
                     study_dir=self.study_dir,
-                    split="train",
                     rasters_hash=str(plan.rasters_hash),
                     sampler_hash=str(sampler_hash),
                 )
-                self._movement_stats = _movement_stats_from_reader(
-                    PointStoreReader(store_dir=train_store_dir, manifest=train_manifest)
-                )
+            self._movement_stats = dict(movement_stats)
         else:
             self._movement_stats = None
 

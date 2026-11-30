@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import warnings
+from functools import cached_property
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import rasterio
+import yaml
 from rasterio.enums import Resampling
 from rasterio.errors import RasterioIOError
 from rasterio.merge import merge
@@ -480,6 +482,17 @@ class LayerIO:
             band_ids=band_ids,
         )
 
+    @cached_property
+    def _shared_paths(self) -> dict[str, str | Path]:
+        release_dir = self.study_dir.parent.parent
+        if release_dir.parent.name == "releases":
+            definition = yaml.safe_load((release_dir / "release.yaml").read_text())
+            return {
+                name: release_dir / source["path"]
+                for name, source in definition["shared_sources"].items()
+            }
+        return paths.paths_config()
+
     def _load_local_tiff_layer(
         self,
         layer: str,
@@ -490,7 +503,7 @@ class LayerIO:
         if not spec.path_pattern:
             raise ValueError(f"local_tiff layer {layer!r} missing spec.path_pattern")
 
-        cfg = paths.paths_config()
+        cfg = self._shared_paths
         max_window_hw = (250, 250) # save us from OOM for very large study extents
 
         if "{band_num}" in spec.path_pattern:

@@ -11,12 +11,81 @@ from movebench.features.config import SamplerConfig
 from movebench.features.manifest import read_manifest, utc_now_iso
 from movebench.features.points import (
     PointStoreReader,
+    load_point_store_manifest,
     point_store_dir,
     point_store_train_stats_path,
     resolve_sampler_hash,
 )
 from movebench.geometry import LOCAL_GEOMETRY
 from movebench.layers.plan import LayerPlan
+
+
+def movement_stats_from_reader(reader: PointStoreReader) -> dict[str, float]:
+    sl_sum = 0.0
+    sl_sumsq = 0.0
+    log_sum = 0.0
+    log_sumsq = 0.0
+    cos_sum = 0.0
+    cos_sumsq = 0.0
+    count = 0
+    for block in reader.iter_row_blocks(
+        band_ids=None,
+        shared_keys=["step_length_m", "turn_angle_rad"],
+        block_size=2048,
+    ):
+        sl = block["step_length_m"][:, -1].to(dtype=torch.float64)
+        ta = block["turn_angle_rad"][:, -1].to(dtype=torch.float64)
+        log_sl = torch.log(sl + 1e-8)
+        cos_ta = torch.cos(ta)
+        sl_sum += float(sl.sum().item())
+        sl_sumsq += float((sl * sl).sum().item())
+        log_sum += float(log_sl.sum().item())
+        log_sumsq += float((log_sl * log_sl).sum().item())
+        cos_sum += float(cos_ta.sum().item())
+        cos_sumsq += float((cos_ta * cos_ta).sum().item())
+        count += int(sl.shape[0])
+    if count == 0:
+        raise ValueError("Cannot compute movement stats from an empty point store")
+
+    def _finalize(total: float, total_sq: float) -> tuple[float, float]:
+        mean = total / float(count)
+        var = (total_sq / float(count)) - (mean * mean)
+        std = math.sqrt(max(var, 0.0))
+        if not math.isfinite(std) or std < 1e-8:
+            std = 1.0
+        return float(mean), float(std)
+
+    sl_mean, sl_std = _finalize(sl_sum, sl_sumsq)
+    log_sl_mean, log_sl_std = _finalize(log_sum, log_sumsq)
+    cos_ta_mean, cos_ta_std = _finalize(cos_sum, cos_sumsq)
+    return {
+        "sl_mean": sl_mean,
+        "sl_std": sl_std,
+        "log_sl_mean": log_sl_mean,
+        "log_sl_std": log_sl_std,
+        "cos_ta_mean": cos_ta_mean,
+        "cos_ta_std": cos_ta_std,
+    }
+
+
+def load_movement_stats(
+    *, study_dir: Path, rasters_hash: str, sampler_hash: str
+) -> dict[str, float]:
+    stats_path = point_store_train_stats_path(
+        study_dir=study_dir, rasters_hash=rasters_hash, sampler_hash=sampler_hash
+    )
+    if stats_path.exists():
+        stats = json.loads(stats_path.read_text(encoding="utf-8")).get("movement_stats")
+        if stats is not None:
+            return stats
+    store_dir, manifest = load_point_store_manifest(
+        study_dir=study_dir,
+        split="train",
+        rasters_hash=rasters_hash,
+        sampler_hash=sampler_hash,
+    )
+    with PointStoreReader(store_dir=store_dir, manifest=manifest) as reader:
+        return movement_stats_from_reader(reader)
 
 
 def load_points_normalization_mean_std(

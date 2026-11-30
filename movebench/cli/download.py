@@ -8,8 +8,9 @@ from typing import Any
 
 from movebench.layers import REGISTRY
 from movebench.layers.config import load_layers_config
+from movebench.layers.download_zip import download_release
+from movebench.release import LATEST_RELEASE
 from movebench.study import Study, resolve_study_selection
-from movebench.layers.download_zip import download_public_studies
 
 
 def _count_tiles(tile_stats: dict[str, Any] | None, *fields: str) -> int:
@@ -157,9 +158,9 @@ def _apply_common_path_overrides(args: argparse.Namespace) -> None:
 def register(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "download",
-        help="Download public MoveBench study snapshots or use the GEE downloader.",
+        help="Download a data release or use the GEE downloader.",
         description=(
-            "Download public MoveBench study snapshots from the published ZIP release. "
+            "Download trajectories, point data, or rasters from a published release. "
             "Use `movebench download gee ...` for GEE raster downloads."
         ),
     )
@@ -172,10 +173,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     parser.add_argument(
         "--layers-config",
         default=None,
-        help=(
-            "Optional layers config filter for public ZIP downloads. "
-            "Only rasters needed for this config will be extracted."
-        ),
+        help="Layers configuration for the GEE downloader.",
     )
     parser.add_argument(
         "--n-workers",
@@ -186,9 +184,7 @@ def register(subparsers: argparse._SubParsersAction) -> None:
             "(default: 1; use >1 to enable parallel fetching)."
         ),
     )
-    parser.set_defaults(func=run)
-
-    download_subparsers = parser.add_subparsers(dest="download_command", required=False)
+    download_subparsers = parser.add_subparsers(dest="download_command", required=True)
     gee_parser = download_subparsers.add_parser(
         "gee",
         help="Download rasters for existing local studies via Google Earth Engine.",
@@ -232,19 +228,57 @@ def register(subparsers: argparse._SubParsersAction) -> None:
             help="Override MOVEBENCH_PATHS_CONFIG for this run.",
         )
     gee_parser.set_defaults(func=run_gee)
+    for kind in ("trajectories", "points", "rasters"):
+        target = download_subparsers.add_parser(kind, help=f"Download release {kind}.")
+        target.add_argument("--release", default=LATEST_RELEASE, help="Data release version.")
+        target.add_argument(
+            "--studies", nargs="+", default=argparse.SUPPRESS,
+            help="Study names, 'all', or a named group such as 'mini'.",
+        )
+        target.add_argument(
+            "--data-root", default=argparse.SUPPRESS,
+            help="Directory in which to install the release.",
+        )
+        target.add_argument(
+            "--paths-config", default=argparse.SUPPRESS,
+            help="Path to the data-directory configuration.",
+        )
+        target.add_argument(
+            "--n-workers", type=int, default=argparse.SUPPRESS,
+            help="Number of parallel HTTP workers (default: 1).",
+        )
+        if kind != "trajectories":
+            target.add_argument(
+                "--timescales", nargs="+", help="Prediction intervals; omitted means all."
+            )
+            target.add_argument(
+                "--splits", nargs="+", help="Training/test groups; omitted means all."
+            )
+            target.add_argument(
+                "--layers", nargs="+", help="Environmental layers; omitted means all."
+            )
+        else:
+            target.set_defaults(timescales=None, splits=None, layers=None)
+        target.set_defaults(func=run)
 
 
 def run(args: argparse.Namespace) -> int:
     _apply_common_path_overrides(args)
     workers = 1 if args.n_workers is None else args.n_workers
-    return int(
-        download_public_studies(
+    try:
+        return download_release(
+            kind=args.download_command,
+            release=args.release,
             studies=args.studies,
+            timescales=args.timescales,
+            splits=args.splits,
+            layers=args.layers,
+            data_root=args.data_root,
             range_workers=workers,
-            range_prefetch_chunks=workers,
-            layers_config=args.layers_config,
         )
-    )
+    except Exception as exc:
+        print(f"ERROR: {exc}")
+        return 2
 
 
 def run_gee(args: argparse.Namespace) -> int:
@@ -252,8 +286,8 @@ def run_gee(args: argparse.Namespace) -> int:
     args.n_workers = 32 if args.n_workers is None else args.n_workers
     args.layers_config = args.layers_config or "configs/layers/all.yaml"
 
-    all_names = Study.list_available()
-    names = resolve_study_selection(args.studies)
+    all_names = Study.list_available(release=None)
+    names = resolve_study_selection(args.studies, release=None)
 
     print(f"Studies to download: {len(names)}")
     if args.layers_config:
@@ -274,7 +308,7 @@ def run_gee(args: argparse.Namespace) -> int:
 
         print(f"[{i}/{len(names)}] Downloading {name}...")
         try:
-            study = Study(name)
+            study = Study(name, release=None)
             result = study.download_rasters(
                 layers_config=args.layers_config,
                 splits=args.splits,

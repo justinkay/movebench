@@ -9,12 +9,15 @@ import zipfile
 from contextlib import redirect_stdout
 from dataclasses import asdict
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
 import yaml
 
 from finalize_release import finalize_release, main
+from movebench.features.points import _empty_shared_array
+from movebench.geometry import LOCAL_GEOMETRY
 from movebench.layers import REGISTRY
 
 
@@ -74,29 +77,46 @@ class FinalizeReleaseTest(unittest.TestCase):
                 "rasters_hash": f"rasters-{interval}", "sampler_hash": "sampler",
                 "input_hash": hashlib.sha256(interval.encode()).hexdigest(),
                 "selected_splits": self.definition["splits"],
-                "split_counts": {"train": 1, "test_temporal": 1},
+                "split_counts": {"train": 2, "test_temporal": 2},
             }
             self.preparation[interval] = record
             for split in ("train", "test_temporal"):
                 store = self.artifacts / "land" / "points" / split / f"rasters-{interval}" / "sampler"
                 (store / "shared").mkdir(parents=True)
                 (store / "layers").mkdir()
-                np.save(store / "shared/shared.npy", np.array([1, 2], dtype=np.int64))
-                np.save(store / "layers/dem.env.npy", np.array([[[1., 2.]]], dtype=np.float32))
-                np.save(store / "layers/dem.valid.npy", np.array([[[True, False]]]))
+                shared, shared_meta = _empty_shared_array(
+                    [SimpleNamespace(individual_id="a")] * 2, points_per_step=2
+                )
+                shared["step_length_m"] = [[999., 1.], [999., 3.]]
+                shared["turn_angle_rad"] = [[1., 0.], [1., np.pi]]
+                np.save(store / "shared/shared.npy", shared)
+                np.save(store / "layers/dem.env.npy", np.array([[[1., 2.]], [[3., 4.]]], dtype=np.float32))
+                np.save(store / "layers/dem.valid.npy", np.array([[[True, False]], [[True, False]]]))
                 metadata = {
                     "schema_version": "6", "study_id": "land", "split": split,
                     "created_at": "original", "rasters_hash": record["rasters_hash"],
                     "sampler_hash": "sampler",
-                    "shared": {"path": "shared/shared.npy"},
-                    "layers": {"dem": {"env_path": "layers/dem.env.npy", "valid_path": "layers/dem.valid.npy"}},
-                    "bands": {"dem.elevation": {"layer": "dem", "channel_idx": 0}},
+                    "sampler": {"type": "empirical", "num_candidates": 1, "random_seed": 0},
+                    "extraction": {
+                        "step_selector": "interval", "step_time_s": 3600 if interval == "1h" else 43200,
+                        "gap_q": .999, "points_per_step": 2, "choice_policy": "last_is_true",
+                        "geometry": LOCAL_GEOMETRY,
+                    },
+                    "shared": shared_meta,
+                    "layers": {"dem": {
+                        "env_path": "layers/dem.env.npy", "valid_path": "layers/dem.valid.npy",
+                        "shape": [2, 1, 2], "env_dtype": "float32", "valid_dtype": "bool",
+                        "band_ids": ["dem.elevation"],
+                    }},
+                    "bands": {"dem.elevation": {
+                        "layer": "dem", "channel_idx": 0, "categorical": False, "normalize": True,
+                    }},
                 }
                 (store / "manifest.json").write_text(json.dumps(metadata))
                 (store / "scratch.npy").write_bytes(b"do not package")
                 if split == "train":
                     (store / "train_stats.json").write_text(json.dumps({
-                        "schema_version": "4", "band_stats": {"dem.elevation": {"mean": 1.5, "std": .5}},
+                        "schema_version": "4", "band_stats": {"dem.elevation": {"mean": 2., "std": 1.}},
                     }))
         for study in self.definition["studies"]:
             directory = self.draft / "studies" / study
@@ -153,16 +173,22 @@ class FinalizeReleaseTest(unittest.TestCase):
 
     def test_packages_only_listed_files_and_preserves_all_sources(self):
         original_open = zipfile.ZipFile.open
+        original_load = np.load
 
         def open_member(archive, *args, **kwargs):
             if Path(archive.filename) == self.raster_zip:
                 raise AssertionError("Must not read raster ZIP contents")
             return original_open(archive, *args, **kwargs)
 
+        def load_training_movements(path, *args, **kwargs):
+            self.assertEqual(Path(path).name, "shared.npy")
+            self.assertIn(self.artifacts / "land/points/train", Path(path).parents)
+            return original_load(path, *args, **kwargs)
+
         with (
             patch.object(zipfile.ZipFile, "open", open_member),
             patch.object(Path, "rglob", side_effect=AssertionError("Must not walk data trees")),
-            patch.object(np, "load", side_effect=AssertionError("Must not inspect arrays")),
+            patch.object(np, "load", side_effect=load_training_movements),
             patch("movebench.trajectories.fit_train_step_support", side_effect=AssertionError),
             patch("movebench.trajectories.select_step_starts_with_support", side_effect=AssertionError),
             patch("movebench.features.points.build_train_sampler", side_effect=AssertionError),
@@ -211,6 +237,17 @@ class FinalizeReleaseTest(unittest.TestCase):
                     packaged = json.loads(archive.read(member))
                     interval = "12h" if "rasters-12h" in member else "1h"
                     self.assertEqual(packaged.pop("input_hash"), self.preparation[interval]["input_hash"])
+                    if member.endswith("train_stats.json"):
+                        movement = packaged.pop("movement_stats")
+                        logs = np.log(np.array([1., 3.]) + 1e-8)
+                        expected_stats = {
+                            "sl_mean": 2., "sl_std": 1.,
+                            "log_sl_mean": logs.mean(), "log_sl_std": logs.std(),
+                            "cos_ta_mean": 0., "cos_ta_std": 1.,
+                        }
+                        self.assertEqual(movement.keys(), expected_stats.keys())
+                        for name, expected_value in expected_stats.items():
+                            self.assertAlmostEqual(movement[name], expected_value)
                     self.assertEqual(packaged, original)
                 else:
                     self.assertEqual(archive.read(member), source.read_bytes())

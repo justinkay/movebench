@@ -5,8 +5,8 @@ from pathlib import Path
 
 
 class BenchmarkImportsTest(unittest.TestCase):
-    def test_study_and_download_reporting_import_without_earth_engine(self):
-        modules = ["movebench.study", "movebench.download_reports"]
+    def test_study_and_cli_import_without_earth_engine(self):
+        modules = ["movebench.study", "movebench.download_reports", "movebench.cli.main"]
         for order in (modules, list(reversed(modules))):
             with self.subTest(first=order[0]):
                 code = (

@@ -11,13 +11,13 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from movebench.datasets.ssf import (
-    _movement_stats_from_reader,
-    _subset_plan_env_channels,
-)
+from movebench.datasets.ssf import _subset_plan_env_channels
 from movebench.datasets.types import DataSplit
 from movebench.features.config import SamplerConfig
-from movebench.features.normalization import load_points_normalization_mean_std
+from movebench.features.normalization import (
+    load_movement_stats,
+    load_points_normalization_mean_std,
+)
 from movebench.features.points import (
     PointStoreReader,
     load_point_store_manifest,
@@ -274,16 +274,11 @@ class MoveFormerPointStoreDataset(Dataset):
         self.manifest = target_manifest
         target_selected_splits = _manifest_selected_splits(target_manifest)
 
-        train_store_dir, train_manifest = load_point_store_manifest(
+        train_stats = load_movement_stats(
             study_dir=self.study_dir,
-            split="train",
             rasters_hash=str(self.plan.rasters_hash),
             sampler_hash=str(sampler_hash),
         )
-        with PointStoreReader(
-            store_dir=train_store_dir, manifest=train_manifest
-        ) as train_reader:
-            train_stats = _movement_stats_from_reader(train_reader)
         self._mov_vec_scale = 1.0 / float(train_stats["sl_std"])
 
         self._mean: torch.Tensor | None = None

@@ -1,17 +1,16 @@
 from __future__ import annotations
 
 import csv
-import hashlib
+import gzip
 import io
 import json
 import os
-import shutil
 import threading
 import zipfile
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from urllib.parse import urljoin
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -19,11 +18,15 @@ from tqdm import tqdm
 
 from movebench import paths
 from movebench.download_reports import _write_json_atomic
-from movebench.layers import REGISTRY
+from movebench.features.points import point_store_dir, point_store_train_stats_path
 from movebench.layers.config import load_layers_config
-from movebench.study import NAMED_STUDY_SETS
+from movebench.layers.io import _clamp_year
+from movebench.layers.registry import LayerRegistry, LayerSpec
+from movebench.release import LATEST_RELEASE, load_release
+from movebench.study import resolve_study_selection, selection_tokens
+from movebench.trajectories import canonicalize_split_key, read_prepared_steps
 
-PUBLIC_MANIFEST_URL = "https://data.csail.mit.edu/movebench/movebench_zips_v1_manifest.csv"
+PUBLIC_RELEASES_URL = "https://data.csail.mit.edu/movebench/"
 _STATE_DIRNAME = ".movebench_zip_download"
 
 
@@ -198,113 +201,14 @@ class _RangeReader:
         )
 
 
-def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-
-
-def _format_bytes(size_bytes: int) -> str:
-    size = float(size_bytes)
-    units = ["B", "KB", "MB", "GB", "TB"]
-    for unit in units:
-        if size < 1024.0 or unit == units[-1]:
-            if unit == "B":
-                return f"{int(size)} {unit}"
-            return f"{size:.1f} {unit}"
-        size /= 1024.0
-    return f"{int(size_bytes)} B"
-
-
-def resolve_public_study_selection(
-    selection: str | list[str] | None,
-    available_studies: list[str],
-) -> list[str]:
-    if selection is None:
-        return list(available_studies)
-    values = [selection] if isinstance(selection, str) else list(selection)
-    out: list[str] = []
-    seen: set[str] = set()
-    available_set = set(available_studies)
-    for value in values:
-        for part in str(value).split(","):
-            token = part.strip()
-            if not token:
-                continue
-            key = token.lower()
-            if key == "all":
-                candidates = available_studies
-            elif key in NAMED_STUDY_SETS:
-                candidates = [
-                    study_id
-                    for study_id in NAMED_STUDY_SETS[key]
-                    if study_id in available_set
-                ]
-            else:
-                candidates = [token]
-            for study_id in candidates:
-                if study_id in seen:
-                    continue
-                seen.add(study_id)
-                out.append(study_id)
-    return out
-
-
-def fetch_public_manifest(
-    *,
-    session: requests.Session,
-    manifest_url: str = PUBLIC_MANIFEST_URL,
-) -> list[dict[str, object]]:
-    response = session.get(manifest_url, timeout=120)
-    response.raise_for_status()
-    rows = csv.DictReader(io.StringIO(response.text))
-    return [
-        {
-            "study_id": str(row["study_id"]),
-            "file_name": str(row["file_name"]),
-            "content_url": str(row["content_url"]),
-            "content_size_bytes": int(row["content_size_bytes"]),
-        }
-        for row in rows
-    ]
-
-
-def _state_paths(study_dir: Path) -> tuple[Path, Path]:
-    state_dir = Path(study_dir) / _STATE_DIRNAME
-    return state_dir / "state.json", state_dir / "report.json"
-
-
-def _archive_signature(record: dict[str, object], response: requests.Response) -> dict[str, object]:
-    content_length = int(
-        response.headers.get("Content-Length") or int(record["content_size_bytes"])
-    )
-    etag = str(response.headers.get("ETag", "") or "")
-    last_modified = str(response.headers.get("Last-Modified", "") or "")
-    payload = {
-        "study_id": str(record["study_id"]),
-        "content_url": str(record["content_url"]),
-        "content_length": int(content_length),
-        "etag": etag,
-        "last_modified": last_modified,
-    }
-    signature = hashlib.sha256(
-        json.dumps(
-            payload,
-            sort_keys=True,
-            separators=(",", ":"),
-            ensure_ascii=True,
-        ).encode("utf-8")
-    ).hexdigest()[:16]
-    payload["signature"] = signature
-    return payload
-
-
 def _load_entries(
     session: requests.Session,
     archive: dict[str, object],
+    members: dict[str, str],
     *,
     range_workers: int = 1,
     range_prefetch_chunks: int | None = None,
 ) -> list[dict[str, object]]:
-    prefix = f"{archive['study_id']}/"
     reader = _RangeReader(
         session=session,
         url=str(archive["content_url"]),
@@ -314,130 +218,22 @@ def _load_entries(
     )
     try:
         with zipfile.ZipFile(reader) as zf:
-            entries: list[dict[str, object]] = []
-            for info in zf.infolist():
-                if info.is_dir():
-                    continue
-                if info.compress_type != zipfile.ZIP_STORED:
-                    raise ValueError(
-                        f"Expected stored zip entries for {archive['study_id']}, "
-                        f"got compression method {info.compress_type} for {info.filename!r}"
-                    )
-                if not str(info.filename).startswith(prefix):
-                    raise ValueError(
-                        f"Archive member {info.filename!r} does not live under {prefix!r}"
-                    )
-                relative_path = str(info.filename)[len(prefix) :]
-                if not relative_path:
-                    continue
-                if ".." in Path(relative_path).parts:
-                    raise ValueError(f"Unsafe archive path: {info.filename!r}")
-                if relative_path.startswith("features/points/"):
-                    relative_path = relative_path.removeprefix("features/")
-                entries.append(
-                    {
-                        "archive_path": str(info.filename),
-                        "relative_path": relative_path,
-                        "size": int(info.file_size),
-                        "mode": int((info.external_attr >> 16) & 0o777),
-                        "header_offset": int(info.header_offset),
-                    }
-                )
+            entries = []
+            for relative_path, member in members.items():
+                info = zf.getinfo(member)
+                if info.is_dir() or info.compress_type != zipfile.ZIP_STORED:
+                    raise ValueError(f"Expected an uncompressed file in the ZIP: {member}")
+                entries.append({
+                    "archive_path": member,
+                    "relative_path": relative_path,
+                    "size": info.file_size,
+                    "crc32": info.CRC,
+                    "mode": (info.external_attr >> 16) & 0o777,
+                    "header_offset": info.header_offset,
+                })
     finally:
         reader.close()
-    entries.sort(key=lambda entry: int(entry["header_offset"]))
-    return entries
-
-
-def _entry_exists(study_dir: Path, entry: dict[str, object]) -> bool:
-    path = Path(study_dir) / str(entry["relative_path"])
-    return path.exists() and path.is_file() and path.stat().st_size == int(entry["size"])
-
-
-def _subset_selection(
-    layers_config: str | Path | None,
-) -> dict[str, object] | None:
-    if layers_config is None:
-        return None
-
-    plan = REGISTRY.resolve(load_layers_config(layers_config))
-    needed_tile_layers: set[str] = set()
-    visited: set[str] = set()
-
-    def visit(layer: str) -> None:
-        if layer in visited:
-            return
-        visited.add(layer)
-        spec = REGISTRY.get(layer)
-        if spec.source == "gee_tile":
-            needed_tile_layers.add(layer)
-            return
-        if spec.source == "derived":
-            for parent in plan.derived_dependencies.get(layer, []):
-                visit(parent)
-
-    for layer in plan.layers_in_order:
-        visit(layer)
-
-    return {
-        "rasters_hash": str(plan.rasters_hash),
-        "chip_groups": sorted(str(name) for name in plan.chip_groups.keys()),
-        "tile_layers": sorted(needed_tile_layers),
-    }
-
-
-def _filter_entries_for_selection(
-    entries: list[dict[str, object]],
-    selection: dict[str, object] | None,
-) -> list[dict[str, object]]:
-    if selection is None:
-        return list(entries)
-
-    rasters_hash = str(selection["rasters_hash"])
-    chip_groups = set(str(name) for name in selection["chip_groups"])
-    tile_layers = set(str(name) for name in selection["tile_layers"])
-    rasters_prefix = Path("rasters") / rasters_hash
-    out: list[dict[str, object]] = []
-
-    for entry in entries:
-        rel = Path(str(entry["relative_path"]))
-        parts = rel.parts
-        if parts in [("trajectories.csv",), ("manifest.json",)]:
-            out.append(entry)
-            continue
-        if len(parts) < 2 or parts[0] != "rasters" or parts[1] != rasters_hash:
-            continue
-        if len(parts) == 3 and parts[2] == "chips_meta.json":
-            out.append(entry)
-            continue
-        if len(parts) >= 3 and rel.is_relative_to(rasters_prefix / "download_reports"):
-            out.append(entry)
-            continue
-        if len(parts) >= 4 and parts[2] == "chips" and parts[3] in chip_groups:
-            out.append(entry)
-            continue
-        if len(parts) >= 4 and parts[2] == "tiles" and parts[3] in tile_layers:
-            out.append(entry)
-            continue
-
-    return out
-
-
-def _cleanup_old_entries(study_dir: Path, entries: list[dict[str, object]]) -> None:
-    for entry in entries:
-        path = Path(study_dir) / str(entry["relative_path"])
-        if path.exists():
-            if path.is_file():
-                path.unlink()
-            else:
-                shutil.rmtree(path)
-        parent = path.parent
-        while parent != Path(study_dir):
-            try:
-                parent.rmdir()
-            except OSError:
-                break
-            parent = parent.parent
+    return sorted(entries, key=lambda entry: entry["header_offset"])
 
 
 def _extract_entries(
@@ -445,6 +241,7 @@ def _extract_entries(
     session: requests.Session,
     archive: dict[str, object],
     pending: list[dict[str, object]],
+    completed: list[str],
     *,
     range_workers: int = 1,
     range_prefetch_chunks: int | None = None,
@@ -458,7 +255,6 @@ def _extract_entries(
         n_workers=range_workers,
         prefetch_chunks=range_prefetch_chunks,
     )
-    downloaded = 0
     failures: list[dict[str, object]] = []
     try:
         with zipfile.ZipFile(reader) as zf:
@@ -500,7 +296,7 @@ def _extract_entries(
                         os.chmod(tmp_path, mode | 0o660)
                         tmp_path.replace(out_path)
                         os.chmod(out_path, mode | 0o660)
-                        downloaded += 1
+                        completed.append(str(entry["relative_path"]))
                     except Exception as e:
                         if tmp_path.exists():
                             tmp_path.unlink()
@@ -513,208 +309,287 @@ def _extract_entries(
                         )
     finally:
         reader.close()
-    return downloaded, failures
+    return len(completed), failures
 
 
-def install_public_study(
-    *,
-    study_dir: Path,
+def _install_files(
+    directory: Path,
     session: requests.Session,
-    record: dict[str, object],
-    range_workers: int = 1,
-    range_prefetch_chunks: int | None = None,
-    layers_config: str | Path | None = None,
-) -> dict[str, object]:
-    study_dir = Path(study_dir)
-    study_dir.mkdir(parents=True, exist_ok=True)
-    state_path, report_path = _state_paths(study_dir)
-    state_dir = state_path.parent
-    state_dir.mkdir(parents=True, exist_ok=True)
-    os.chmod(state_dir, 0o775)
-
-    response = session.head(str(record["content_url"]), allow_redirects=True, timeout=120)
-    response.raise_for_status()
-    archive = _archive_signature(record, response)
-    selection = _subset_selection(layers_config)
-
-    state = {}
-    if state_path.exists():
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-        if not isinstance(state, dict):
-            raise ValueError(f"Invalid zip download state: {state_path}")
-
-    if (
-        state.get("archive", {}).get("signature") == archive["signature"]
-        and state.get("status") == "ok"
-        and state.get("selection") == selection
-    ):
-        return {
-            "status": "ok",
-            "downloaded": 0,
-            "existing": len(state.get("entries", [])),
-            "failed": 0,
-            "report_path": None,
-            "signature": str(archive["signature"]),
-        }
-
-    archive_entries = _load_entries(
-        session,
-        archive,
-        range_workers=range_workers,
-        range_prefetch_chunks=range_prefetch_chunks,
-    )
-    entries = _filter_entries_for_selection(archive_entries, selection)
-    if (
-        state.get("archive", {}).get("signature")
-        and state.get("archive", {}).get("signature") != archive["signature"]
-    ):
-        _cleanup_old_entries(
-            study_dir,
-            list(state.get("archive_entries", state.get("entries", []))),
-        )
-
-    pending = [entry for entry in entries if not _entry_exists(study_dir, entry)]
-    if (
-        state.get("archive", {}).get("signature") == archive["signature"]
-        and state.get("status") == "failed"
-        and report_path.exists()
-        and state.get("selection") == selection
-    ):
-        report = json.loads(report_path.read_text(encoding="utf-8"))
-        failure_paths = {
-            str(item.get("relative_path", "")).strip()
-            for item in report.get("failures", [])
-            if isinstance(item, dict)
-        }
-        pending = [
-            entry
-            for entry in entries
-            if str(entry["relative_path"]) in failure_paths
-            and not _entry_exists(study_dir, entry)
-        ]
-
-    started_at = _utc_now_iso()
-    state = {
-        "schema_version": "1",
-        "archive": archive,
-        "archive_entries": archive_entries,
-        "entries": entries,
-        "selection": selection,
-        "status": "running",
-        "started_at": started_at,
-    }
-    _write_json_atomic(state_path, state)
-
-    downloaded, failures = _extract_entries(
-        study_dir,
-        session,
-        archive,
-        pending,
-        range_workers=range_workers,
-        range_prefetch_chunks=range_prefetch_chunks,
-    )
-    completed_at = _utc_now_iso()
-    existing = max(len(entries) - downloaded - len(failures), 0)
-    status = "failed" if failures else "ok"
-    report = {
-        "schema_version": "1",
-        "study_id": str(record["study_id"]),
-        "archive": archive,
-        "selection": selection,
-        "requested_file_count": len(entries),
-        "started_at": started_at,
-        "completed_at": completed_at,
-        "status": status,
-        "downloaded_files": int(downloaded),
-        "existing_files": int(existing),
-        "failed_files": len(failures),
-        "failures": failures,
-    }
-    _write_json_atomic(report_path, report)
-    state = {
-        "schema_version": "1",
-        "archive": archive,
-        "archive_entries": archive_entries,
-        "entries": entries,
-        "selection": selection,
-        "status": status,
-        "started_at": started_at,
-        "completed_at": completed_at,
-    }
-    _write_json_atomic(state_path, state)
-    return {
-        "status": status,
-        "downloaded": int(downloaded),
-        "existing": int(existing),
-        "failed": len(failures),
-        "report_path": str(report_path),
-        "signature": str(archive["signature"]),
-    }
-
-
-def download_public_studies(
+    files: dict[str, dict[str, str]],
     *,
-    studies: str | list[str] | None,
     range_workers: int = 1,
-    range_prefetch_chunks: int | None = None,
-    layers_config: str | Path | None = None,
-) -> int:
-    with requests.Session() as session:
-        records = fetch_public_manifest(session=session)
-        record_by_study = {
-            str(record["study_id"]): record
-            for record in records
+) -> None:
+    state_path = directory / _STATE_DIRNAME / "state.json"
+    state = (
+        json.loads(state_path.read_text())
+        if state_path.exists()
+        else {"schema_version": "2", "files": {}}
+    )
+    archives = defaultdict(dict)
+    for name, source in files.items():
+        relative = PurePosixPath(name)
+        if relative.is_absolute() or ".." in relative.parts or not relative.parts:
+            raise ValueError(f"Unsafe download path: {name!r}")
+        if not (directory / name).resolve().is_relative_to(directory.resolve()):
+            raise ValueError(f"Download path leaves its destination directory: {name!r}")
+        archives[source["archive"]][name] = source["member"]
+    for url, members in archives.items():
+        response = session.head(url, allow_redirects=True, timeout=120)
+        response.raise_for_status()
+        archive = {
+            "study_id": directory.name, "content_url": url,
+            "content_length": int(response.headers["Content-Length"]),
         }
-        selected = resolve_public_study_selection(
-            studies,
-            available_studies=sorted(record_by_study.keys()),
-        )
-        total_size_bytes = sum(
-            int(record_by_study[study_id]["content_size_bytes"])
-            for study_id in selected
-            if study_id in record_by_study
-        )
-        print(f"Studies to download: {len(selected)}")
-        print(f"Public manifest: {PUBLIC_MANIFEST_URL}")
-        print(f"Selected size: {_format_bytes(total_size_bytes)}")
-        print(f"Destination root: {paths.studies_root()}")
-        if layers_config is not None:
-            print(f"Layers config filter: {layers_config}")
-        if int(range_workers) > 1:
-            effective_prefetch = (
-                int(range_prefetch_chunks)
-                if range_prefetch_chunks is not None
-                else int(range_workers)
+        entries = _load_entries(session, archive, members, range_workers=range_workers)
+        sources = {
+            entry["relative_path"]: {
+                "archive": url, "member": entry["archive_path"],
+                "size": entry["size"], "crc32": entry["crc32"],
+            }
+            for entry in entries
+        }
+        pending = []
+        for entry in entries:
+            name = entry["relative_path"]
+            path = directory / name
+            if (
+                state["files"].get(name) != sources[name]
+                or not path.is_file()
+                or path.stat().st_size != entry["size"]
+            ):
+                pending.append(entry)
+        completed = []
+        try:
+            _, failures = _extract_entries(
+                directory, session, archive, pending, completed, range_workers=range_workers
             )
-            print(
-                "Parallel range fetching: "
-                f"{int(range_workers)} workers, {effective_prefetch} in-flight chunks"
+        finally:
+            for name in completed:
+                state["files"][name] = sources[name]
+            _write_json_atomic(state_path, state)
+        if failures:
+            failure = failures[0]
+            raise RuntimeError(
+                f"Could not download {failure['relative_path']}: {failure['error']}"
             )
-        print()
-        for i, study_id in enumerate(selected, 1):
-            if study_id not in record_by_study:
-                print(f"[{i}/{len(selected)}] SKIP {study_id} (not found)")
-                continue
-            print(f"[{i}/{len(selected)}] Downloading {study_id}...")
+
+
+def _fetch_file_list(
+    directory: Path, session: requests.Session, base_url: str, version: str, name: str
+) -> dict[str, dict[str, str]]:
+    if name in {".", ".."} or PurePosixPath(name).name != name:
+        raise ValueError(f"Invalid file-list name: {name!r}")
+    filename = f"files/{name}.csv.gz"
+    response = session.get(urljoin(base_url, f"{version}/{filename}"), timeout=120)
+    response.raise_for_status()
+    rows = csv.DictReader(io.StringIO(gzip.decompress(response.content).decode("utf-8")))
+    files = {
+        row["path"]: {
+            "archive": urljoin(base_url, row["archive"]), "member": row["member"]
+        }
+        for row in rows
+    }
+    destination = directory / filename
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary = destination.with_name(destination.name + ".part")
+    temporary.write_bytes(response.content)
+    temporary.replace(destination)
+    return files
+
+
+def _download_point_store(
+    study_dir: Path, store_dir: Path, layers: list[str], files: dict,
+    session: requests.Session, range_workers: int,
+) -> None:
+    prefix = store_dir.relative_to(study_dir).as_posix()
+    published = f"{prefix}/published-manifest.json"
+    _install_files(
+        study_dir, session, {published: files[f"{prefix}/manifest.json"]},
+        range_workers=range_workers,
+    )
+    manifest = json.loads((study_dir / published).read_text())
+    wanted = {f"{prefix}/{manifest['shared']['path']}"}
+    for layer in layers:
+        metadata = manifest["layers"][layer]
+        wanted.update(f"{prefix}/{metadata[key]}" for key in ("env_path", "valid_path"))
+    _install_files(
+        study_dir, session, {name: files[name] for name in sorted(wanted)},
+        range_workers=range_workers,
+    )
+    manifest["layers"] = {
+        layer: metadata for layer, metadata in manifest["layers"].items()
+        if all((store_dir / metadata[key]).is_file() for key in ("env_path", "valid_path"))
+    }
+    manifest["bands"] = {
+        band: metadata for band, metadata in manifest["bands"].items()
+        if metadata["layer"] in manifest["layers"]
+    }
+    _write_json_atomic(store_dir / "manifest.json", manifest)
+
+
+def _download_rasters(
+    study_dir: Path, steps, record: dict, plan, layers: list[str],
+    registry: LayerRegistry, files: dict, session: requests.Session, range_workers: int,
+) -> set[str]:
+    required, _ = registry._resolve_required_layers(layers)
+    prefix = f"rasters/{record['rasters_hash']}"
+    wanted = set()
+    for group, settings in plan.chip_groups.items():
+        if required.intersection(settings["layers"]):
+            wanted.add(f"{prefix}/chips_meta.json")
+            wanted.update(
+                f"{prefix}/chips/{group}/{point:05d}.tif"
+                for point in steps["point_id_start"]
+            )
+    tile_layers = sorted(
+        layer for layer in required if registry.get(layer).source == "gee_tile"
+    )
+    wanted.update(
+        name for name in files
+        if any(name.startswith(f"{prefix}/tiles/{layer}/") for layer in tile_layers)
+    )
+    _install_files(
+        study_dir, session, {name: files[name] for name in sorted(wanted)},
+        range_workers=range_workers,
+    )
+    shared = set()
+    for layer in required:
+        spec = registry.get(layer)
+        if spec.source != "local_tiff":
+            continue
+        if "{band_num}" in spec.path_pattern:
+            variants = [{"band_num": band} for band in range(1, len(spec.bands) + 1)]
+        elif "{year}" in spec.path_pattern:
+            variants = [
+                {"year": _clamp_year(int(year), spec.year_bounds)}
+                for year in steps["timestamp"].dt.year.unique()
+            ]
+        else:
+            variants = [{}]
+        shared.update(spec.path_pattern.format(**{layer: layer}, **values) for values in variants)
+    return shared
+
+
+def download_release(
+    *,
+    kind: str,
+    release: str | None = LATEST_RELEASE,
+    studies: str | list[str] | None = None,
+    timescales: str | list[str] | None = None,
+    splits: str | list[str] | None = None,
+    layers: str | list[str] | None = None,
+    data_root: str | Path | None = None,
+    range_workers: int = 1,
+) -> int:
+    if release is None:
+        raise ValueError("No default data release is set yet; choose --release.")
+    if release in {".", ".."} or Path(release).name != release:
+        raise ValueError("The release version must be a directory name.")
+    if kind not in {"trajectories", "points", "rasters"}:
+        raise ValueError(f"Unknown download kind: {kind}")
+    directory = paths.data_root(data_root) / "releases" / release
+    with requests.Session() as session:
+        if not (directory / "release.yaml").exists():
+            _install_files(directory, session, {"release.yaml": {
+                "archive": urljoin(PUBLIC_RELEASES_URL, f"{release}/trajectories.zip"),
+                "member": "release.yaml",
+            }}, range_workers=range_workers)
+        _, definition = load_release(release, data_root=data_root)
+        if definition["status"] != "final":
+            raise ValueError(f"Cannot download over draft release {release!r}.")
+        base_url = definition["publication_url"].rstrip("/") + "/"
+        names = resolve_study_selection(studies, release=release, data_root=data_root)
+        intervals = selection_tokens(timescales) or list(definition["timescales"])
+        selected_splits = list(dict.fromkeys(
+            canonicalize_split_key(split) for split in selection_tokens(splits)
+        )) or definition["splits"]
+        selected_layers = [
+            "landsat_ndvi" if name == "ndvi" else name
+            for name in selection_tokens(layers)
+        ]
+        for label, requested, available in (
+            ("timescales", intervals, definition["timescales"]),
+            ("splits", selected_splits, definition["splits"]),
+            ("layers", selected_layers, definition["layer_definitions"]),
+        ):
+            unknown = sorted(set(requested) - set(available))
+            if unknown:
+                raise ValueError(f"Unknown {label} in release {release}: {unknown}")
+        configs = {definition["sampler_config"]}
+        for settings in definition["timescales"].values():
+            configs.update((settings["layers_config"], settings["marine_layers_config"]))
+        _install_files(directory, session, {
+            name: {"archive": urljoin(base_url, f"{release}/trajectories.zip"), "member": name}
+            for name in sorted(configs)
+        }, range_workers=range_workers)
+        registry = LayerRegistry({
+            name: LayerSpec(**spec) for name, spec in definition["layer_definitions"].items()
+        })
+        shared = set()
+        any_failed = False
+        for name in names:
             try:
-                result = install_public_study(
-                    study_dir=paths.study_dir(study_id),
-                    session=session,
-                    record=record_by_study[study_id],
-                    range_workers=range_workers,
-                    range_prefetch_chunks=range_prefetch_chunks,
-                    layers_config=layers_config,
-                )
-                failed = int(result["failed"])
-                status = "WARN" if failed > 0 else "OK"
-                line = (
-                    f"{status} {study_id}: {int(result['downloaded'])} downloaded, "
-                    f"{int(result['existing'])} existing"
-                )
-                if failed > 0:
-                    line += f", {failed} failures, report={result['report_path']}"
-                print(f"[{i}/{len(selected)}] {line}")
-            except Exception as e:
-                print(f"[{i}/{len(selected)}] ERROR {study_id}: {e}")
-    print("\nDone.")
-    return 0
+                files = _fetch_file_list(directory, session, base_url, release, name)
+                study_dir = directory / "studies" / name
+                _install_files(study_dir, session, {
+                    path: source for path, source in files.items()
+                    if len(PurePosixPath(path).parts) == 1
+                }, range_workers=range_workers)
+                if kind == "trajectories":
+                    print(f"OK {name}: trajectories installed")
+                    continue
+                manifest = json.loads((study_dir / "manifest.json").read_text())
+                for interval in intervals:
+                    record = manifest["preparation"][interval]
+                    if record["status"] == "unsupported":
+                        print(f"SKIP {name} {interval}: {record['reason']}")
+                        continue
+                    settings = definition["timescales"][interval]
+                    marine = name in definition.get("named_sets", {}).get("marine", [])
+                    config_key = "marine_layers_config" if marine else "layers_config"
+                    cfg = load_layers_config(directory / settings[config_key])
+                    wanted_layers = [
+                        layer for layer in cfg.layers
+                        if not selected_layers or layer in selected_layers
+                    ]
+                    if not wanted_layers:
+                        print(f"SKIP {name} {interval}: none of the requested layers are available")
+                        continue
+                    groups = [
+                        split for split in selected_splits
+                        if record["split_counts"].get(split, 0)
+                    ]
+                    if not groups:
+                        print(f"SKIP {name} {interval}: no saved movements for the requested groups")
+                        continue
+                    hashes = {key: record[key] for key in ("rasters_hash", "sampler_hash")}
+                    stats = point_store_train_stats_path(
+                        study_dir=study_dir, **hashes
+                    ).relative_to(study_dir).as_posix()
+                    _install_files(
+                        study_dir, session, {stats: files[stats]}, range_workers=range_workers
+                    )
+                    if kind == "points":
+                        for split in groups:
+                            store = point_store_dir(study_dir=study_dir, split=split, **hashes)
+                            _download_point_store(
+                                study_dir, store, wanted_layers, files, session, range_workers
+                            )
+                    else:
+                        steps, _, _ = read_prepared_steps(
+                            study_dir, timescale=interval, splits=groups
+                        )
+                        shared.update(_download_rasters(
+                            study_dir, steps, record, registry.resolve(cfg),
+                            wanted_layers, registry, files, session, range_workers,
+                        ))
+                    print(f"OK {name} {interval}: {kind} installed")
+            except Exception as exc:
+                any_failed = True
+                print(f"ERROR {name}: {exc}")
+        if shared:
+            files = _fetch_file_list(directory, session, base_url, release, "shared")
+            _install_files(directory / "shared", session, {
+                name: files[name] for name in sorted(shared)
+            }, range_workers=range_workers)
+    return 2 if any_failed else 0

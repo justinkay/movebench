@@ -10,7 +10,13 @@ from pathlib import Path, PurePosixPath
 
 import yaml
 
-from movebench.features.points import point_store_dir, point_store_train_stats_path
+from movebench.features.manifest import read_manifest
+from movebench.features.normalization import movement_stats_from_reader
+from movebench.features.points import (
+    PointStoreReader,
+    point_store_dir,
+    point_store_train_stats_path,
+)
 from movebench.release import load_release
 
 
@@ -120,6 +126,11 @@ def finalize_release(
                         sampler_hash=record["sampler_hash"],
                     )
                     stats = json.loads(stats_path.read_text(encoding="utf-8"))
+                    with PointStoreReader(
+                        store_dir=stats_path.parent,
+                        manifest=read_manifest(stats_path.parent / "manifest.json"),
+                    ) as reader:
+                        stats["movement_stats"] = movement_stats_from_reader(reader)
                     stats["input_hash"] = record["input_hash"]
                     relative = stats_path.relative_to(artifact_dir).as_posix()
                     member = f"{study}/{relative}"
