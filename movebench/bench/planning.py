@@ -80,6 +80,22 @@ def load_experiment(
     )
 
 
+def experiment_data_selection(
+    experiments: list[dict[str, object]], *, overrides: dict[str, object] | None = None
+) -> dict[str, object]:
+    selections = {(item["release"], item["data_root"]) for item in experiments}
+    if len(selections) > 1:
+        raise ValueError("Choose one release and data directory for this report or figure.")
+    if selections:
+        release, data_root = selections.pop()
+        return {"release": release, "data_root": data_root}
+    overrides = overrides or {}
+    return {
+        "release": overrides.get("release", releases.LATEST_RELEASE),
+        "data_root": str(paths.data_root(overrides.get("data_root")).resolve()),
+    }
+
+
 def checked_in_experiment_module_paths() -> list[str]:
     experiments_dir = Path(__file__).resolve().parents[2] / "experiments"
     if not experiments_dir.exists():
@@ -603,16 +619,9 @@ def _status_context(
         data_selection=data_selection,
         experiments_override=experiments_override,
     )
-    selections = list(dict.fromkeys(
-        (item["experiment"]["release"], item["experiment"]["data_root"])
-        for item in expanded_experiments
-    ))
-    if not selections and experiments_override is None:
-        overrides = data_selection or {}
-        selections.append((
-            overrides.get("release", releases.LATEST_RELEASE),
-            str(paths.data_root(overrides.get("data_root")).resolve()),
-        ))
+    selection = experiment_data_selection(
+        [item["experiment"] for item in expanded_experiments], overrides=data_selection
+    )
 
     ssf_ready_pairs = 0
     raster_ready_pairs = 0
@@ -620,38 +629,39 @@ def _status_context(
     blocked_pairs = 0
     blocked_studies = 0
 
-    for release, data_root in selections:
-        selection = {"release": release, "data_root": data_root}
-        studies = resolve_study_selection(studies_override, **selection)
-        timescales = bench_config.TIMESCALES
-        if release is not None:
-            _, definition = releases.load_release(release, data_root=data_root)
-            timescales = definition["timescales"]
-        for study_id in studies:
-            timescale_entries: list[dict[str, object]] = []
-            study_has_blocked_pair = False
-            for timescale_key in timescales:
-                readiness_key = bench_config.stable_payload([
-                    release, data_root, study_id, timescale_key
-                ])
-                readiness = readiness_index.get(readiness_key)
-                if readiness is None:
-                    readiness = bench_artifacts._study_timescale_readiness(
-                        study_id, timescale_key, **selection
-                    )
-                timescale_entries.append(readiness)
-                if readiness["point_ready"]:
-                    ssf_ready_pairs += 1
-                if readiness["raster_ready"]:
-                    raster_ready_pairs += 1
-                if readiness["fully_runnable"]:
-                    fully_runnable_pairs += 1
-                else:
-                    blocked_pairs += 1
-                    study_has_blocked_pair = True
-            if study_has_blocked_pair:
-                blocked_studies += 1
-            study_entries.append({**selection, "study_id": study_id, "timescales": timescale_entries})
+    studies = (
+        resolve_study_selection(studies_override, **selection)
+        if expanded_experiments or experiments_override is None else []
+    )
+    timescales = bench_config.TIMESCALES
+    if selection["release"] is not None and studies:
+        _, definition = releases.load_release(selection["release"], data_root=selection["data_root"])
+        timescales = definition["timescales"]
+    for study_id in studies:
+        timescale_entries: list[dict[str, object]] = []
+        study_has_blocked_pair = False
+        for timescale_key in timescales:
+            readiness_key = bench_config.stable_payload([
+                selection["release"], selection["data_root"], study_id, timescale_key
+            ])
+            readiness = readiness_index.get(readiness_key)
+            if readiness is None:
+                readiness = bench_artifacts._study_timescale_readiness(
+                    study_id, timescale_key, **selection
+                )
+            timescale_entries.append(readiness)
+            if readiness["point_ready"]:
+                ssf_ready_pairs += 1
+            if readiness["raster_ready"]:
+                raster_ready_pairs += 1
+            if readiness["fully_runnable"]:
+                fully_runnable_pairs += 1
+            else:
+                blocked_pairs += 1
+                study_has_blocked_pair = True
+        if study_has_blocked_pair:
+            blocked_studies += 1
+        study_entries.append({**selection, "study_id": study_id, "timescales": timescale_entries})
     planned_keys: list[str] = []
     seen_planned_keys: set[str] = set()
     for expanded in expanded_experiments:
@@ -669,7 +679,7 @@ def _status_context(
     ]
 
     snapshot = {
-        "data_selection": dict(data_selection or {}),
+        "data_selection": selection,
         "counts": {
             "studies": len(study_entries),
             "study_timescale_pairs": sum(len(study["timescales"]) for study in study_entries),

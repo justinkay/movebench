@@ -13,9 +13,11 @@ import pandas as pd
 import seaborn as sns
 
 from movebench import paths
+import movebench.bench.planning as bench_planning
 import movebench.bench.results as bench_results
+from movebench.cli.bench import add_data_arguments, data_selection
 from movebench.geometry import LOCAL_GEOMETRY
-from movebench.study import MINI_STUDIES
+from movebench.study import resolve_study_selection
 
 COVARIATE_COMPARISON_EXPERIMENT = (
     paths.repo_root() / "experiments" / "covariate_comparison.py"
@@ -76,14 +78,16 @@ def _covariate_label(covariate_set: str) -> str:
     }[covariate_set]
 
 
-def load_plot_results() -> pd.DataFrame:
+def load_plot_results(*, data_selection: dict[str, object] | None = None) -> pd.DataFrame:
     model_results = bench_results.load_results(
         "covariate_comparison",
         experiment_module_path=COVARIATE_COMPARISON_EXPERIMENT,
+        data_selection=data_selection,
     )
     baseline_results = bench_results.load_results(
         "main_results",
         experiment_module_path=MAIN_RESULTS_EXPERIMENT,
+        data_selection=data_selection,
     )
     results = pd.concat(
         [
@@ -94,8 +98,13 @@ def load_plot_results() -> pd.DataFrame:
         ],
         ignore_index=True,
     )
+    if results.empty:
+        return results
+    selection = bench_planning.experiment_data_selection(
+        results[["release", "data_root"]].drop_duplicates().to_dict("records")
+    )
     return results[
-        results["study_id"].isin(MINI_STUDIES)
+        results["study_id"].isin(resolve_study_selection("mini", **selection))
         & (results["geometry"] == LOCAL_GEOMETRY)
         & results["split_key"].isin(SPLIT_ORDER)
         & results["covariate_set"].isin(COVARIATE_SET_ORDER)
@@ -257,6 +266,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Plot the MoveBench-Mini covariate ablation."
     )
+    add_data_arguments(parser)
     parser.add_argument("--output-stem", type=Path, default=DEFAULT_OUTPUT_STEM)
     return parser.parse_args()
 
@@ -264,7 +274,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     warnings.filterwarnings("ignore", category=pd.errors.DtypeWarning)
     args = parse_args()
-    write_outputs(aggregate_plot_results(load_plot_results()), args.output_stem)
+    results = load_plot_results(data_selection=data_selection(args))
+    write_outputs(aggregate_plot_results(results), args.output_stem)
     print(args.output_stem.with_suffix(".pdf"))
     print(args.output_stem.with_suffix(".png"))
     return 0

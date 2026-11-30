@@ -6,7 +6,11 @@ from pathlib import Path
 import pandas as pd
 
 from movebench import paths
+import movebench.bench.planning as bench_planning
+from movebench.cli.bench import add_data_arguments, data_selection
+from movebench.study import resolve_study_selection
 from visualizations.plot_energy_scores_by_distance_group import (
+    MAIN_RESULTS_EXPERIMENT,
     NORMALIZE_BY,
     OPTIONAL_PLOT_METHODS,
     PLOT_METHODS,
@@ -39,8 +43,15 @@ def _format_energy_score(value: float) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def build_table_lines() -> list[str]:
+def build_table_lines(*, data_selection: dict[str, object] | None = None) -> list[str]:
+    experiment = bench_planning.load_experiment(
+        MAIN_RESULTS_EXPERIMENT, data_selection=data_selection
+    )
+    selection = bench_planning.experiment_data_selection([experiment])
     roster = pd.read_csv(STUDY_CITATIONS_PATH, keep_default_na=False)
+    if selection["release"] is not None:
+        studies = resolve_study_selection("all", **selection)
+        roster = roster[roster["study_id"].isin(studies)].copy()
     duplicate_citations = roster["citation"].duplicated(keep=False)
     duplicate_citation_species = roster.duplicated(
         ["citation", "species"], keep=False
@@ -60,7 +71,7 @@ def build_table_lines() -> list[str]:
         + short_ids[duplicate_citation_species]
         + "})"
     )
-    results = load_plot_results()
+    results = load_plot_results(data_selection=selection)
     scores = results[results["n_steps_scored"] > 0].pivot(
         index=["study_id", "method"],
         columns=["split_key", "timescale"],
@@ -130,9 +141,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description="Generate the energy-score LaTeX table from current plot results."
     )
+    add_data_arguments(parser)
     parser.add_argument("--output", type=Path, default=OUTPUT_PATH)
     args = parser.parse_args()
-    lines = build_table_lines()
+    lines = build_table_lines(data_selection=data_selection(args))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines), encoding="utf-8")
     print(args.output)

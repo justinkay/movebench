@@ -256,12 +256,12 @@ def _blocked_run_entries(
 
 def _filter_status_snapshot_by_studies(
     status_snapshot: dict[str, object],
-    studies: set[tuple[str | None, str, str]],
+    studies: set[str],
 ) -> dict[str, object]:
     filtered_studies = [
         dict(study)
         for study in status_snapshot.get("studies", [])
-        if (study["release"], study["data_root"], study["study_id"]) in studies
+        if study["study_id"] in studies
     ]
     blocked_studies = 0
     ssf_ready_pairs = 0
@@ -757,7 +757,7 @@ def build_current_summary_payload(
     )
     if selected_experiments is not None:
         selected_studies = {
-            (expanded["experiment"]["release"], expanded["experiment"]["data_root"], str(study_id))
+            str(study_id)
             for expanded in expanded_experiments
             for study_id in dict(expanded.get("experiment", {})).get(
                 "resolved_studies", []

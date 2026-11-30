@@ -79,11 +79,13 @@ def load_main_results(
     *,
     latest_run_records: dict[str, dict[str, object]] | None = None,
     expanded_experiments: list[dict[str, object]] | None = None,
+    data_selection: dict[str, object] | None = None,
 ) -> pd.DataFrame:
     return bench_results.load_results(
         "main_results",
         latest_run_records=latest_run_records,
         expanded_experiments=expanded_experiments,
+        data_selection=data_selection,
     )
 
 
@@ -91,11 +93,13 @@ def load_covariate_results(
     *,
     latest_run_records: dict[str, dict[str, object]] | None = None,
     expanded_experiments: list[dict[str, object]] | None = None,
+    data_selection: dict[str, object] | None = None,
 ) -> pd.DataFrame:
     return bench_results.load_results(
         "covariate_comparison",
         latest_run_records=latest_run_records,
         expanded_experiments=expanded_experiments,
+        data_selection=data_selection,
     )
 
 
@@ -697,6 +701,8 @@ def _render_html(
             "<header>",
             "<h1>MoveBench Bench Report</h1>",
             f"<p class=\"muted\">Generated {html.escape(generated_at)}</p>",
+            f"<p>Data release: {html.escape(str(status_snapshot['data_selection']['release'] or 'unversioned'))}<br>"
+            f"Data directory: {html.escape(str(status_snapshot['data_selection']['data_root']))}</p>",
             "</header>",
             "<section>",
             "<h2>Global Summary</h2>",
@@ -807,6 +813,7 @@ def write_report(
     generated_at = datetime.now(timezone.utc).isoformat()
     status_report = {
         "generated_at": generated_at,
+        "data_selection": dict(status_snapshot["data_selection"]),
         "counts": counts,
         "studies": list(status_snapshot.get("studies", [])),
         "blocked_studies": blocked_studies,

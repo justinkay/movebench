@@ -12,6 +12,8 @@ class BenchResultsTest(unittest.TestCase):
     def test_load_results_deduplicates_shared_runs_and_keeps_metrics(self):
         run = {
             "run_key": "shared",
+            "release": None,
+            "data_root": "/data/fixture",
             "study_id": "study-a",
             "timescale": "1d",
             "method": "issf_linear",
@@ -55,6 +57,8 @@ class BenchResultsTest(unittest.TestCase):
         )
         self.assertEqual(row["method_variant"], "small")
         self.assertEqual(row["geometry"], "local-v2")
+        self.assertIsNone(row["release"])
+        self.assertEqual(row["data_root"], "/data/fixture")
         self.assertEqual(row["split_key"], "test-temporal")
         self.assertEqual(row["energy_score"], 1.25)
         self.assertEqual(row["accuracy"], 2.0)
@@ -65,6 +69,8 @@ class BenchResultsTest(unittest.TestCase):
     def test_load_results_can_select_an_exact_experiment_module(self):
         main_run = {
             "run_key": "main",
+            "release": "1.0.0",
+            "data_root": "/data/fixture",
             "study_id": "study-a",
             "timescale": "1d",
             "method": "issf_linear",
@@ -107,6 +113,33 @@ class BenchResultsTest(unittest.TestCase):
 
         self.assertEqual(result["run_key"].tolist(), ["main"])
 
+    def test_load_results_rejects_data_options_with_supplied_runs(self):
+        for selection in (
+            {"release": "1.1.0"}, {"release": None}, {"data_root": "/data/other"},
+        ):
+            with self.subTest(selection=selection), self.assertRaisesRegex(
+                ValueError, "either expanded_experiments or data_selection"
+            ):
+                bench_results.load_results(
+                    "main_results",
+                    expanded_experiments=[],
+                    data_selection=selection,
+                )
+
+    def test_result_loading_requires_one_data_selection(self):
+        for second in (
+            {"release": "1.1.0", "data_root": "/data/a"},
+            {"release": "1.0.0", "data_root": "/data/b"},
+        ):
+            with self.subTest(second=second), self.assertRaisesRegex(ValueError, "Choose one release"):
+                bench_results.load_results("main_results", expanded_experiments=[{
+                    "experiment": {"name": "main_results"},
+                    "runs": [
+                        {"run_key": "a", "release": "1.0.0", "data_root": "/data/a"},
+                        {"run_key": "b", **second},
+                    ],
+                }])
+
     def test_report_loader_delegates_to_standard_results(self):
         expanded = [
             {
@@ -114,6 +147,8 @@ class BenchResultsTest(unittest.TestCase):
                 "runs": [
                     {
                         "run_key": "run-a",
+                        "release": None,
+                        "data_root": "/data/fixture",
                         "study_id": "study-a",
                         "timescale": "1d",
                         "method": "issf_linear",
@@ -140,6 +175,8 @@ class BenchResultsTest(unittest.TestCase):
     def test_report_loader_keeps_all_experiment_provenance(self):
         run = {
             "run_key": "run-a",
+            "release": None,
+            "data_root": "/data/fixture",
             "study_id": "study-a",
             "timescale": "1d",
             "method": "issf_linear",

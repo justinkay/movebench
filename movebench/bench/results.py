@@ -17,6 +17,8 @@ RESULT_COLUMNS = [
     "run_id",
     "run_status",
     "run_dir",
+    "release",
+    "data_root",
     "study_id",
     "timescale",
     "method",
@@ -93,8 +95,13 @@ def load_results(
     experiment_module_path: str | Path | None = None,
     latest_run_records: dict[str, dict[str, object]] | None = None,
     expanded_experiments: list[dict[str, object]] | None = None,
+    data_selection: dict[str, object] | None = None,
 ) -> pd.DataFrame:
     """Load one row per completed planned run and evaluation split."""
+    if expanded_experiments is not None and data_selection:
+        raise ValueError(
+            "Pass either expanded_experiments or data_selection, not both."
+        )
     names = (
         [str(experiment_names)]
         if isinstance(experiment_names, str)
@@ -103,7 +110,7 @@ def load_results(
     wanted = set(names)
     if expanded_experiments is None and experiment_module_path is not None:
         module_path = str(Path(experiment_module_path).resolve())
-        experiment = bench_planning.load_experiment(module_path)
+        experiment = bench_planning.load_experiment(module_path, data_selection=data_selection)
         expanded_experiments = [
             {
                 "module_path": module_path,
@@ -118,6 +125,10 @@ def load_results(
             for entry in expanded_experiments
             if Path(str(entry["module_path"])).resolve() == module_path
         ]
+    if expanded_experiments is None:
+        expanded_experiments = bench_planning.expanded_checked_in_experiments(
+            experiments_override=names, data_selection=data_selection
+        )
     planned_runs = {
         run_key: run
         for run_key, run in planned_run_index(expanded_experiments).items()
@@ -125,6 +136,7 @@ def load_results(
     }
     if not planned_runs:
         return empty_results_df()
+    bench_planning.experiment_data_selection(list(planned_runs.values()))
     if latest_run_records is None:
         latest_run_records = bench_run_state.load_run_records(
             list(planned_runs)
@@ -162,6 +174,8 @@ def load_results(
                     "run_id": run_key,
                     "run_status": "completed",
                     "run_dir": str(bench_run_state.run_dir(run_key)),
+                    "release": planned_run["release"],
+                    "data_root": planned_run["data_root"],
                     "study_id": str(planned_run["study_id"]),
                     "timescale": str(planned_run["timescale"]),
                     "method": str(planned_run["method"]),

@@ -18,6 +18,7 @@ class RunRecordsTest(unittest.TestCase):
     def write_run(self, key, *, status="completed", splits=("test_temporal",)):
         payload = {
             "run_key": key, "study_id": "study", "timescale": "1d",
+            "release": None, "data_root": "/data/fixture",
             "method": "issf_linear", "method_variant": "small", "covariate_set": "all",
             "seed": 3, "geometry": "local-v2", "evaluation_split_keys": list(splits),
         }
@@ -88,6 +89,7 @@ class RunRecordsTest(unittest.TestCase):
                 "experiment_names": ("main_results", "covariate_comparison"),
                 "run_key": "example", "run_id": "example", "run_status": "completed",
                 "run_dir": str(run_state.run_dir("example")),
+                "release": None, "data_root": "/data/fixture",
                 "study_id": "study", "timescale": "1d", "method": "issf_linear",
                 "method_variant": "small", "covariate_set": "all", "seed": 3,
                 "geometry": "local-v2", "split_key": split, "energy_score": score,

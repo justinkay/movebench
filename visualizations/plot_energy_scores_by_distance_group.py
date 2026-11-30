@@ -17,7 +17,9 @@ import pandas as pd
 import seaborn as sns
 
 from movebench import paths
+import movebench.bench.planning as bench_planning
 import movebench.bench.results as bench_results
+from movebench.cli.bench import add_data_arguments, data_selection
 from movebench.geometry import LOCAL_GEOMETRY, geodesic_distance_m
 from movebench.trajectories import (
     INDIVIDUAL_COL,
@@ -206,9 +208,17 @@ def _panel(group: str, distance_bin: str) -> str | None:
     return None
 
 
-def build_study_groups(studies_csv: Path, traits_csv: Path) -> pd.DataFrame:
+def build_study_groups(
+    studies_csv: Path,
+    traits_csv: Path,
+    *,
+    release: str | None = None,
+    data_root: str | Path | None = None,
+) -> pd.DataFrame:
     available_study_ids = {
-        path.name for path in paths.studies_root().iterdir() if path.is_dir()
+        path.name
+        for path in paths.studies_root(release=release, root=data_root).iterdir()
+        if path.is_dir()
     }
     group_lookup = _group_lookup(traits_csv)
     rows: list[dict[str, object]] = []
@@ -228,11 +238,11 @@ def build_study_groups(studies_csv: Path, traits_csv: Path) -> pd.DataFrame:
                 group_lookup.get(study_species),
             )
             group = _high_level_group(detail_group)
-            if not study_id or not group:
+            if study_id not in available_study_ids or not group:
                 continue
 
             trajectories = load_trajectories_csv(
-                paths.study_dir(study_id) / "trajectories.csv"
+                paths.study_dir(study_id, release=release, root=data_root) / "trajectories.csv"
             ).dropna(subset=[INDIVIDUAL_COL, LAT_COL, LON_COL, TIME_COL])
             trajectories = trajectories.sort_values([INDIVIDUAL_COL, TIME_COL])
             trajectories["_start_lat"] = trajectories.groupby(
@@ -288,10 +298,11 @@ def build_study_groups(studies_csv: Path, traits_csv: Path) -> pd.DataFrame:
     )
 
 
-def load_plot_results() -> pd.DataFrame:
+def load_plot_results(*, data_selection: dict[str, object] | None = None) -> pd.DataFrame:
     results = bench_results.load_results(
         "main_results",
         experiment_module_path=MAIN_RESULTS_EXPERIMENT,
+        data_selection=data_selection,
     )
     return results[
         results["method"].isin([NORMALIZE_BY, *PLOT_METHODS, *OPTIONAL_PLOT_METHODS])
@@ -308,7 +319,8 @@ def load_individual_results(raw_results: pd.DataFrame) -> pd.DataFrame:
         study_id = str(result.study_id)
         if study_id not in trajectory_indexes:
             trajectory_index = pd.read_csv(
-                paths.study_dir(study_id) / "trajectories.csv",
+                paths.study_dir(study_id, release=result.release, root=result.data_root)
+                / "trajectories.csv",
                 usecols=["point_id", INDIVIDUAL_COL],
             ).rename(
                 columns={
@@ -441,14 +453,21 @@ def load_or_build_plot_data(
     traits_csv: Path,
     cache_path: Path,
     refresh_cache: bool,
+    *,
+    data_selection: dict[str, object] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    experiment = bench_planning.load_experiment(
+        MAIN_RESULTS_EXPERIMENT, data_selection=data_selection
+    )
+    selection = bench_planning.experiment_data_selection([experiment])
     if cache_path.exists() and not refresh_cache:
         cached = pd.read_pickle(cache_path)
-        print(f"Loaded cached plot data from {cache_path}")
-        return cached["aggregate"], cached["individual_counts"]
+        if cached.get("data_selection") == selection:
+            print(f"Loaded cached plot data from {cache_path}")
+            return cached["aggregate"], cached["individual_counts"]
 
-    study_groups = build_study_groups(studies_csv, traits_csv)
-    raw_results = load_plot_results()
+    study_groups = build_study_groups(studies_csv, traits_csv, **selection)
+    raw_results = load_plot_results(data_selection=selection)
     aggregate = aggregate_plot_results(raw_results, study_groups)
     individual_counts = count_plot_individuals(
         load_individual_results(raw_results),
@@ -457,6 +476,7 @@ def load_or_build_plot_data(
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     pd.to_pickle(
         {
+            "data_selection": selection,
             "aggregate": aggregate,
             "individual_counts": individual_counts,
         },
@@ -693,6 +713,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Plot study-normalized energy scores by species and movement group."
     )
+    add_data_arguments(parser)
     parser.add_argument("--studies-csv", type=Path, default=DEFAULT_STUDIES_CSV)
     parser.add_argument("--traits-csv", type=Path, default=DEFAULT_TRAITS_CSV)
     parser.add_argument("--output-stem", type=Path, default=DEFAULT_OUTPUT_STEM)
@@ -712,6 +733,7 @@ def main() -> int:
         args.traits_csv,
         args.output_stem.with_suffix(".cache.pkl"),
         args.refresh_cache,
+        data_selection=data_selection(args),
     )
     write_outputs(aggregate, individual_counts, args.output_stem)
     print(args.output_stem.with_suffix(".png"))

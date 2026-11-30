@@ -23,7 +23,7 @@ from rasterio.transform import from_bounds
 
 from finalize_release import finalize_release
 from movebench import pack
-from movebench.bench import artifacts, config, planning, report, summary
+from movebench.bench import artifacts, config, planning, report, results, summary
 from movebench.cli.main import main
 from movebench.cli.slurm import bench as slurm_bench
 from movebench.datasets.deepssf_gpu import ALPHAEARTH_LAYER, AlphaEarthCatalog
@@ -413,6 +413,10 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.addCleanup(config.resolve_timescale.cache_clear)
         self.addCleanup(artifacts._train_step_count.cache_clear)
         self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        manifest_path = self.study_dir / "manifest.json"
+        manifest = json.loads(manifest_path.read_text())
+        manifest["trajectories"] = {"split_keys": ["train", "test_temporal"]}
+        manifest_path.write_text(json.dumps(manifest))
         module = self.root / "experiment.py"
         module.write_text("EXPERIMENT = " + repr({
             "name": "fixture", "studies": "mini", "timescales": ["1h"],
@@ -442,10 +446,68 @@ class ReleaseDownloadTest(unittest.TestCase):
                     self.assertEqual(result["overall"]["planned_runs"], 1)
                     written = report.write_report(status_snapshot=snapshot, allow_metric_repair=False)
                     saved_report = json.loads(Path(written["status_report_path"]).read_text())
+                    self.assertEqual(saved_report["data_selection"], {"release": version, "data_root": str(root)})
+                    html = Path(written["index_path"]).read_text()
+                    self.assertIn(f"Data release: {version}", html)
+                    self.assertIn(f"Data directory: {root}", html)
                     self.assertEqual([run["run_key"] for run in saved_report["planned_runs"]], snapshot["planned_run_keys"])
+                    plot_status = {plot["split_key"]: plot["status"] for plot in saved_report["plots"]["main_results"]}
+                    self.assertEqual(plot_status["test_temporal"], "no_data")
+                    self.assertEqual(plot_status["test_individual"], "not_applicable" if version == "draft" else "no_data")
             unversioned = planning.load_experiment(str(module), data_selection={"release": None})
             self.assertIsNone(unversioned["release"])
             self.assertEqual(unversioned["data_root"], str(self.destination))
+
+    def test_result_loading_preserves_experiment_settings_and_accepts_overrides(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.addCleanup(artifacts._train_step_count.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        shutil.copytree(self.draft, self.destination / "releases/draft")
+        shutil.copytree(self.destination / "releases/1.0.0", self.source / "releases/1.0.0")
+        module = self.root / "experiment.py"
+        module.write_text("EXPERIMENT = " + repr({
+            "name": "main_results", "studies": "mini", "timescales": ["1h"],
+            "covariate_sets": ["all"], "methods": ["baseline_nomove", "baseline_randomwalk"],
+            "release": "1.0.0", "data_root": str(self.destination),
+        }))
+        selections = [
+            {"release": "1.0.0", "data_root": str(self.destination)},
+            {"release": "draft", "data_root": str(self.destination)},
+            {"release": "1.0.0", "data_root": str(self.source)},
+            {"release": "draft", "data_root": str(self.source)},
+        ]
+        latest = {}
+        for selection, scores in zip(selections, [(10., 5.), (20., 15.), (8., 2.), (12., 12.)]):
+            runs = planning.expand_experiment(planning.load_experiment(str(module), data_selection=selection))
+            self.assertEqual(len(runs), 2)
+            for run, score in zip(runs, scores):
+                latest[run["run_key"]] = {
+                    "status": "completed",
+                    "metrics": {split: {"energy_score": score} for split in run["evaluation_split_keys"]},
+                }
+        with (
+            patch.object(planning, "checked_in_experiment_module_paths", return_value=[str(module)]),
+            patch.object(config.releases, "LATEST_RELEASE", "future-release"),
+        ):
+            for module_path in (None, module):
+                for overrides, selection, ratio in (
+                    (None, selections[0], .5),
+                    ({"release": "draft"}, selections[1], .75),
+                    ({"data_root": str(self.source)}, selections[2], .25),
+                    (selections[3], selections[3], 1.),
+                ):
+                    with self.subTest(module_path=module_path, overrides=overrides):
+                        loaded = results.load_results(
+                            "main_results", experiment_module_path=module_path,
+                            data_selection=overrides, latest_run_records=latest,
+                        )
+                        self.assertEqual(len(loaded), 4)
+                        self.assertEqual(loaded[["release", "data_root"]].drop_duplicates().to_dict("records"), [selection])
+                        normalized = results.normalize_results(
+                            loaded, baseline_method="baseline_nomove", by=["study_id", "timescale", "split_key"],
+                        )
+                        averaged = results.aggregate_results(normalized, by=["method", "timescale", "split_key"])
+                        self.assertEqual(averaged["normalized_energy_score_mean"].tolist(), [ratio, ratio])
 
     def test_partial_installation_reports_missing_studies(self):
         self.addCleanup(config.resolve_timescale.cache_clear)

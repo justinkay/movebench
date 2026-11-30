@@ -14,17 +14,22 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
     def test_plot_data_cache_skips_expensive_loads(self):
         aggregate = pd.DataFrame({"value": [1.0]})
         individual_counts = pd.DataFrame({"n_individuals": [2]})
+        selection = {"release": "1.0.0", "data_root": "/data/fixture"}
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             cache_path = Path(tmp_dir) / "plot.cache.pkl"
+            module = Path(tmp_dir) / "experiment.py"
+            module.write_text("EXPERIMENT = " + repr({"name": "main_results", **selection}))
             pd.to_pickle(
                 {
+                    "data_selection": selection,
                     "aggregate": aggregate,
                     "individual_counts": individual_counts,
                 },
                 cache_path,
             )
             with (
+                mock.patch.object(energy_plot, "MAIN_RESULTS_EXPERIMENT", module),
                 mock.patch.object(energy_plot, "build_study_groups") as build,
                 mock.patch.object(energy_plot, "load_plot_results") as load,
             ):
@@ -42,30 +47,25 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
         build.assert_not_called()
         load.assert_not_called()
 
-    def test_plot_data_cache_can_be_refreshed(self):
+    def test_plot_data_cache_rebuilds_for_refresh_or_changed_selection(self):
         aggregate = pd.DataFrame({"value": [1.0]})
         individual_counts = pd.DataFrame({"n_individuals": [2]})
+        selection = {"release": "1.0.0", "data_root": "/data/fixture"}
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             cache_path = Path(tmp_dir) / "plot.cache.pkl"
-            pd.to_pickle(
-                {
-                    "aggregate": pd.DataFrame({"value": [0.0]}),
-                    "individual_counts": pd.DataFrame({"n_individuals": [0]}),
-                },
-                cache_path,
-            )
             with (
+                mock.patch.object(energy_plot.bench_planning, "load_experiment", return_value=selection),
                 mock.patch.object(
                     energy_plot,
                     "build_study_groups",
                     return_value=pd.DataFrame(),
-                ),
+                ) as build,
                 mock.patch.object(
                     energy_plot,
                     "load_plot_results",
                     return_value=pd.DataFrame(),
-                ),
+                ) as load,
                 mock.patch.object(
                     energy_plot,
                     "aggregate_plot_results",
@@ -82,14 +82,23 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
                     return_value=individual_counts,
                 ),
             ):
-                energy_plot.load_or_build_plot_data(
-                    Path("studies.csv"),
-                    Path("traits.csv"),
-                    cache_path,
-                    refresh_cache=True,
-                )
-
-            cached = pd.read_pickle(cache_path)
+                for previous, refresh in (
+                    (selection, True),
+                    (None, False),
+                    ({**selection, "release": "1.1.0"}, False),
+                    ({**selection, "release": None}, False),
+                    ({**selection, "data_root": "/data/other"}, False),
+                ):
+                    with self.subTest(previous=previous, refresh=refresh):
+                        pd.to_pickle({"data_selection": previous} if previous else {}, cache_path)
+                        energy_plot.load_or_build_plot_data(
+                            Path("studies.csv"), Path("traits.csv"), cache_path,
+                            refresh_cache=refresh,
+                        )
+                        cached = pd.read_pickle(cache_path)
+                        self.assertEqual(cached["data_selection"], selection)
+                        build.assert_called_with(Path("studies.csv"), Path("traits.csv"), **selection)
+                        load.assert_called_with(data_selection=selection)
 
         pd.testing.assert_frame_equal(cached["aggregate"], aggregate)
         pd.testing.assert_frame_equal(
