@@ -155,7 +155,7 @@ The script saves the used layer definitions, including inputs to derived layers,
 `finalize_release.py` reads the staged records and packages the accepted files supplied by the maintainer:
 
 ```bash
-python finalize_release.py --release 1.0.0-dev1 --version 1.0.0 \
+python finalize_release.py --draft-version 1.0.0-dev1 --final-version 1.0.0 \
     --data-root data/rasters \
     --artifacts-dir data/rasters/studies \
     --raster-archives-manifest data/rasters/zips_v1.0/movebench_zips_v1_manifest.csv \
@@ -182,6 +182,8 @@ All new ZIPs use `ZIP_STORED`, meaning no compression, so the existing download 
 The published definition uses paths relative to the release for HII/Bioclim. The maintainer's absolute source directories remain preparation inputs and must not become required paths on users' machines.
 
 Use existing point-store manifests to enumerate their files. A point store is the existing directory containing the sampled coordinates, environmental arrays, and a JSON description for a particular study, interval, and training/test group. Add `input_hash` to the point-store and normalization JSON copies placed in the ZIPs. Leave source JSON files and arrays unchanged during packaging.
+
+Package point arrays for the selected training/test groups that have saved movement pairs. Include the training statistics for each available interval even when only test groups are selected. Package shared raster files using the filenames, bands, and years recorded in the draft's layer definitions. In the final `release.yaml`, change each shared source's `path` to `shared/hii` or `shared/bioclim`, preserving its revision number.
 
 Exclude caches, model checkpoints, run outputs, scratch files, and download reports. Packaging accepts the maintainer's stated relationship between the prepared records and existing data. It does not add a scientific audit or compare large arrays against newly calculated expectations. Missing required inputs raise normal file errors.
 
