@@ -130,10 +130,10 @@ class ReleaseTest(unittest.TestCase):
         unversioned = Study("land", release=None)
         first = Study("land", release="1.0.0")
         second = Study("land", release="1.1.0")
-        self.assertIsNone(release.LATEST_RELEASE)
-        self.assertEqual(default, unversioned)
+        self.assertEqual(release.LATEST_RELEASE, "1.0.0")
+        self.assertEqual(default, first)
         for study, directory in (
-            (default, self.data_root), (first, self.first), (second, self.second)
+            (default, self.first), (unversioned, self.data_root), (second, self.second)
         ):
             self.assertEqual(study.study_dir, directory / "studies" / "land")
             self.assertEqual(study.trajectories_path, study.study_dir / "trajectories.csv")
@@ -141,7 +141,7 @@ class ReleaseTest(unittest.TestCase):
         other_root = self.directory / "other-data"
         self._install_study(other_root)
         self.assertEqual(
-            Study("land", data_root=other_root).study_dir,
+            Study("land", release=None, data_root=other_root).study_dir,
             other_root / "studies" / "land",
         )
 

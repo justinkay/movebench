@@ -8,8 +8,7 @@ import yaml
 from movebench import paths
 from movebench.layers.registry import REGISTRY, LayerRegistry, LayerSpec
 
-# Set this only after a data release has been published.
-LATEST_RELEASE: str | None = None
+LATEST_RELEASE: str | None = "1.0.0"
 
 
 def release_layer_registry(definition: dict[str, Any] | None) -> LayerRegistry:

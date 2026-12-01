@@ -44,7 +44,7 @@ class MigrateBenchResultsTest(unittest.TestCase):
         }))
         self.sampler = self.root / "sampler.yaml"
         self.sampler.write_text(yaml.safe_dump({
-            "version": 1, "type": "empirical", "num_candidates": 2, "random_seed": 0,
+            "version": 1, "type": "parametric", "num_candidates": 2, "random_seed": 0,
         }))
         self.enterContext(patch.dict(config.TIMESCALES, {"1h": {
             **config.TIMESCALES["1h"], "layers_config": str(self.layers),
@@ -249,6 +249,36 @@ class MigrateBenchResultsTest(unittest.TestCase):
         self.assertEqual(entry["status"], "unmatched")
         self.assertIn("changed point_id_end", entry["reason"])
         self.assertTrue(source.exists())
+
+    def test_sampler_rounding_is_allowed_but_changed_values_are_rejected(self):
+        self.save_old(self.planned("issf_linear", ["a"])[0])
+        manifest_path = next((self.data / "studies/a/points/train").rglob("manifest.json"))
+        original = manifest_path.read_text()
+        manifest = json.loads(original)
+        sampler = manifest["sampler"]
+        for name in ("gamma", "vonmises"):
+            if sampler[name]["used"]:
+                sampler[name]["params"] = [
+                    value * (1 + 1e-12) + 1e-13 for value in sampler[name]["params"]
+                ]
+        sampler["max_step_len_m_train"] *= 1 + 1e-12
+        run_state._write_json(manifest_path, manifest)
+        self.assertEqual(self.prepare()["counts"], {"ready": 1})
+        for key in ("gamma", "vonmises", "max_step_len_m_train", "num_candidates"):
+            with self.subTest(changed=key):
+                manifest = json.loads(original)
+                sampler = manifest["sampler"]
+                if key in {"gamma", "vonmises"}:
+                    if sampler[key]["used"]:
+                        sampler[key]["params"][0] *= 1.01
+                    else:
+                        sampler[key]["used"] = True
+                else:
+                    sampler[key] += 1
+                run_state._write_json(manifest_path, manifest)
+                entry = self.prepare()["runs"][0]
+                self.assertEqual(entry["status"], "unmatched")
+                self.assertIn("changed fitted sampler", entry["reason"])
 
     def test_shared_trainer_keeps_studies_that_had_no_training_examples(self):
         source = self.data / "studies/b"

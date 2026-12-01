@@ -276,10 +276,10 @@ unsupported:
     1h: Shortest separation is 4 hours; none fit 30-90 minutes.
 shared_sources:
   hii:
-    path: ../../data/rasters/human_impact_index
+    path: ../../data/rasters/releases/1.0.0/shared/hii
     revision: 1
   bioclim:
-    path: ../../data/rasters/bioclim
+    path: ../../data/rasters/releases/1.0.0/shared/bioclim
     revision: 1
 raster_revision: 1
 point_revision: 1

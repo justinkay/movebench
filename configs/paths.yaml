@@ -3,5 +3,5 @@
 # Values are intentionally user-specific. Point these at your local copies of
 # the datasets (directories or files).
 data_root: data/rasters
-hii: data/rasters/human_impact_index
-bioclim: data/rasters/bioclim
+hii: data/rasters/releases/1.0.0/shared/hii
+bioclim: data/rasters/releases/1.0.0/shared/bioclim

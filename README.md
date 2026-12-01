@@ -21,8 +21,8 @@ The experiment files and optional configuration examples below are in the reposi
 
 ## Quickstart
 
-The `1.0.0` release files are still being prepared. The versioned download commands
-below will work once those files have been published.
+Release `1.0.0` is available and is the default for reading data and running
+benchmarks. The commands below name it explicitly so the examples remain reproducible.
 
 This example uses white storks from [this study](https://link.springer.com/article/10.1186/s40462-022-00328-3),
 with 12-hour movement steps and two environmental layers: vegetation greenness

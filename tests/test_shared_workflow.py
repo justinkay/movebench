@@ -52,7 +52,7 @@ class SharedWorkflowTest(unittest.TestCase):
         self.experiments = {}
         for method in (TRAINER, SCORER):
             experiment = {
-                "name": "shared-workflow", "studies": ["a", "b"],
+                "name": "shared-workflow", "release": None, "studies": ["a", "b"],
                 "timescales": ["1h"], "covariate_sets": ["alphaearth_only"],
                 "methods": [method], "trained_on_studies": ["a", "b"],
             }

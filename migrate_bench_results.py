@@ -113,8 +113,16 @@ def _study_updates(old, data_root):
         ):
             if not np.array_equal(shared[stored], expected[saved].to_numpy()):
                 raise ValueError(f"{study}/{interval}/{split}: changed {saved} records")
-        if any(record["sampler"].get(key) != value for key, value in manifest["sampler"].items()):
-            raise ValueError(f"{study}/{interval}/{split}: changed fitted sampler")
+        for key, value in manifest["sampler"].items():
+            saved = record["sampler"].get(key)
+            if key in {"gamma", "vonmises"} and value["used"] and saved["used"]:
+                matches = np.allclose(value["params"], saved["params"], rtol=1e-10, atol=1e-12)
+            elif key == "max_step_len_m_train":
+                matches = np.isclose(value, saved, rtol=1e-10, atol=1e-12)
+            else:
+                matches = value == saved
+            if not matches:
+                raise ValueError(f"{study}/{interval}/{split}: changed fitted sampler")
         if split != "train":
             available.append(split)
     ordered = [split for split in artifacts.PREFERRED_EARLY_STOP_SPLITS if split in available]

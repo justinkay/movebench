@@ -434,7 +434,10 @@ class BenchRegistrationTest(unittest.TestCase):
 
     def test_main_shared_and_subset_runs_resolve_the_same_full_cohort(self):
         names = ("main_results", "moveformer_full_trainonly")
-        experiments = {name: planning.load_experiment(f"experiments/{name}.py") for name in names}
+        experiments = {
+            name: planning.load_experiment(f"experiments/{name}.py", data_selection={"release": None})
+            for name in names
+        }
         experiments["prediction"] = {
             **experiments["main_results"], "methods": ["moveformer_full_predictonly"],
         }
