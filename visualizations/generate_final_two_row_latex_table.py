@@ -10,6 +10,7 @@ import movebench.bench.planning as bench_planning
 from movebench.cli.bench import add_data_arguments, data_selection
 from movebench.study import resolve_study_selection
 from visualizations.plot_energy_scores_by_distance_group import (
+    DEFAULT_CITATIONS_CSV,
     MAIN_RESULTS_EXPERIMENT,
     NORMALIZE_BY,
     OPTIONAL_PLOT_METHODS,
@@ -20,7 +21,6 @@ from visualizations.plot_energy_scores_by_distance_group import (
     load_plot_results,
 )
 
-STUDY_CITATIONS_PATH = Path(__file__).with_name("study_citations.csv")
 OUTPUT_PATH = (
     paths.repo_root()
     / "results"
@@ -48,7 +48,7 @@ def build_table_lines(*, data_selection: dict[str, object] | None = None) -> lis
         MAIN_RESULTS_EXPERIMENT, data_selection=data_selection
     )
     selection = bench_planning.experiment_data_selection([experiment])
-    roster = pd.read_csv(STUDY_CITATIONS_PATH, keep_default_na=False)
+    roster = pd.read_csv(DEFAULT_CITATIONS_CSV, keep_default_na=False)
     if selection["release"] is not None:
         studies = resolve_study_selection("all", **selection)
         roster = roster[roster["study_id"].isin(studies)].copy()

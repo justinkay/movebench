@@ -11,7 +11,7 @@ The first version must provide:
 - Saved observation pairs for each study and supported prediction interval, also called frozen examples. Section 2 explains exactly what is saved.
 - Downloads selected by study, prediction interval, training or test group, and environmental layer. These choices are exposed as `--studies`, `--timescales`, `--splits`, and `--layers`.
 - Explicit selection of a data release, with an installed package default. Reading already downloaded data must work without an internet connection.
-- Use of the 147 existing raster ZIPs at their existing URLs. Their contents must not be rebuilt or replaced.
+- Reuse of the 147 existing raster ZIPs. Move them into the release directory and use the approved study names for their filenames, while preserving their contents.
 - New uncompressed ZIPs for point data, trajectories, and the shared environmental rasters. Use the existing approach for downloading selected files from a ZIP.
 - Records of which archive each published file comes from, and the settings used to prepare the release. Later software should be able to use these records with data downloaded for v1.0.0.
 
@@ -45,7 +45,7 @@ burst_id, set, individual-local-identifier
 
 The observation IDs identify the original records; `set` identifies the training or test group. `burst_id` identifies a continuous track segment. Keep all rows in the order returned by the existing selector.
 
-Also save the values calculated from training observations that the readers need: the movement-distance limit, the time-gap limits used to separate tracks, and the fitted settings for generating additional possible movements. The code calls the latter a sampler. Where it draws directly from observed distances or angles, save those values in their original order too. At 1h, `Bildstein_b6a0d056_raw_merged` and `Toivonen_338388ea_raw_merged` each use a single observed training length because fitting the length distribution fails. Preserve those values in their saved sampler records.
+Also save the values calculated from training observations that the readers need: the movement-distance limit, the time-gap limits used to separate tracks, and the fitted settings for generating additional possible movements. The code calls the latter a sampler. Where it draws directly from observed distances or angles, save those values in their original order too. At 1h, `bildstein_b6a0d056` and `toivonen_338388ea` each use a single observed training length because fitting the length distribution fails. Preserve those values in their saved sampler records.
 
 Use the existing functions in this order:
 
@@ -136,7 +136,7 @@ Create `configs/releases/1.0.0.yaml` with these fields. Relative input filenames
 
 | Field | Initial contents |
 |---|---|
-| `studies` | The 147 `study_id` values in `data/rasters/zips_v1.0/movebench_zips_v1_manifest.csv`. |
+| `studies` | The 147 `study_id` values in `data/rasters/zips_v1.0/1.0.0/rasters/archives.csv`. |
 | `named_sets` | Copies of `MINI_STUDIES` and `MARINE_STUDIES` from `movebench/study.py`, under `mini` and `marine`. |
 | `timescales` | Keys `1h`, `12h`, `1d`, and `7d`. Each has `layers_config: ../layers/all_ae_<interval>_<interval>.yaml` and `marine_layers_config: ../layers/all_ae_plus_marine_<interval>_<interval>.yaml`, substituting the interval. |
 | `sampler_config` | `../samplers/issf_defaults.yaml`. |
@@ -157,20 +157,20 @@ The script saves the used layer definitions, including inputs to derived layers,
 ```bash
 python finalize_release.py --draft-version 1.0.0-dev1 --final-version 1.0.0 \
     --data-root data/rasters \
-    --artifacts-dir data/rasters/studies \
-    --raster-archives-manifest data/rasters/zips_v1.0/movebench_zips_v1_manifest.csv \
+    --artifacts-dir data/rasters/releases/1.0.0/studies \
+    --raster-archives-manifest data/rasters/zips_v1.0/1.0.0/rasters/archives.csv \
     --output-dir release_builds/1.0.0
 ```
 
 The output directory must not already exist. The script leaves the source studies, existing ZIPs, and staging directory in place. It does not rerun selection, refit the sampler, generate rasters, or rebuild point arrays.
 
-The existing raster archive CSV supplies `study_id`, `file_name`, `content_url`, and `content_size_bytes`. Resolve local ZIP filenames relative to that CSV. Read one ZIP's directory of member names at a time, retain the recorded URL and member names, and select entries for the release's raster configurations. Do not unpack or rewrite these archives.
+The raster archive CSV supplies `study_id`, `file_name`, `content_url`, and `content_size_bytes`. Resolve local ZIP filenames relative to that CSV. The CSV identifies the study; the top-level folder inside its ZIP can have an older name. Read one ZIP's directory of member names at a time, retain the recorded URL and member names, and select entries for the release's raster configurations. Do not unpack or rewrite these archives.
 
 Create the following new files:
 
 | Output | Contents and source |
 |---|---|
-| `<study>-points.zip` | Existing point arrays and their descriptions for the included intervals and training/test groups, read directly from `--artifacts-dir`. |
+| `points/<study>.zip` | Existing point arrays and their descriptions for the included intervals and training/test groups, read directly from `--artifacts-dir`. |
 | `trajectories.zip` | Original `trajectories.csv` files, saved `steps-*.csv` files, updated study descriptions, and the final release definition/configurations. |
 | `shared.zip` | The required HII/Bioclim rasters, read directly from the configured source directories. |
 | `files/<study>.csv.gz` | The complete list of published files for that study and where to download each one. |
@@ -193,16 +193,18 @@ Use this three-column file list:
 
 ```csv
 path,archive,member
-rasters/<hash>/chips/high_res/00123.tif,https://data.csail.mit.edu/movebench/<study>.zip,<study>/rasters/<hash>/chips/high_res/00123.tif
-points/train/<hash>/<sampler>/shared/shared.npy,1.0.0/<study>-points.zip,<study>/points/train/<hash>/<sampler>/shared/shared.npy
+rasters/<hash>/chips/high_res/00123.tif,https://data.csail.mit.edu/movebench/1.0.0/rasters/<study>.zip,<archive-study>/rasters/<hash>/chips/high_res/00123.tif
+points/train/<hash>/<sampler>/shared/shared.npy,1.0.0/points/<study>.zip,<archive-study>/points/train/<hash>/<sampler>/shared/shared.npy
 steps-12h.csv,1.0.0/trajectories.zip,studies/<study>/steps-12h.csv
 ```
 
-`path` is the installed path relative to the study directory. `archive` is an absolute ZIP URL or a path relative to the publication URL. `member` is the filename inside that ZIP. The placeholders show the existing raster/sampler identifiers and directory layout; they are not new naming rules.
+`path` is the installed path relative to the study directory. `archive` is an absolute ZIP URL or a path relative to the publication URL. `member` is the filename inside that ZIP. `<study>` is the approved study name; `<archive-study>` is the folder name actually stored inside the ZIP. The other placeholders show the existing raster/sampler identifiers and directory layout; they are not new naming rules.
+
+Study names can differ from the folder names inside an existing ZIP. The file list records both names, so renaming a study does not require rewriting its raster or point arrays. For the approved v1.0.0 naming update, corrected point descriptions are included in `trajectories.zip`; the file lists select those descriptions and keep using the existing point-data ZIPs for arrays.
 
 There is one chosen source for each installed file. The original trajectories, saved steps, and study's `manifest.json` come from the new `trajectories.zip`. Older copies inside the raster ZIPs must not overwrite them. The shared file list uses paths relative to the release's `shared/` directory. In `shared.zip`, keep member paths under `hii/` and `bioclim/`.
 
-The definition and configuration files are at the root of `trajectories.zip`; study files are under `studies/<study>/`. Their fixed names allow the downloader to install the release settings without another file-list format. The per-study file lists remain standalone downloads at `files/<study>.csv.gz` and are saved locally too.
+The definition and configuration files are at the root of `trajectories.zip`; study files are under `studies/<study>/`. Their fixed names allow the downloader to install the release settings without another file-list format. The per-study file lists are hosted at `<version>/files/<study>.csv.gz` and downloaded when needed. Copies are saved under `<data_root>/releases/<version>/files/`. These tables are not bundled with the Python package. Old names can remain in their source filenames and in completed-download records; installed study directories use the approved names.
 
 Support these commands:
 
@@ -263,7 +265,7 @@ Existing ingestion continues to write unversioned data. Google Earth Engine gene
 
 ## 7. Keep enough information for later reuse
 
-Keep published archive URLs and contents unchanged, including the old raster URLs that do not contain a release number. A later release can point directly to an existing ZIP member. The downloader already needs this ability for v1's mixture of old raster ZIPs and new ZIPs.
+Complete the naming and directory changes in section 9 before publishing v1.0.0. After publication, keep archive URLs and contents unchanged so a later release can point directly to an existing ZIP member. The downloader already needs this ability for v1's mixture of existing raster ZIPs and new ZIPs.
 
 Save copies of the layer and sampler YAML files. Also save the used layer definitions, including inputs to derived layers. These definitions describe the source collection, bands, and processing settings and can change when the code changes. Store them once per layer in `release.yaml` using the existing `LayerSpec` fields.
 
@@ -327,30 +329,36 @@ Update the README and getting-started commands. Build/install the wheel into a t
 
 ## 9. Maintainer publication and existing local data
 
-All hosted assets must live under `/archive/vision/beery/movebench/zips_v1.0/`. The existing study ZIPs are final for v1.0.0: keep their contents, filenames, locations, and recorded download URLs unchanged. Place the new assets in a new `1.0.0/` subdirectory:
+All hosted assets must live under `/archive/vision/beery/movebench/zips_v1.0/`. Organize the v1.0.0 release under its `1.0.0/` subdirectory, using the approved study names for ZIP filenames:
 
 ```text
 /archive/vision/beery/movebench/zips_v1.0/
-  <study>.zip                     existing final ZIPs, unchanged
-  movebench_zips_v1_manifest.csv  existing archive list, unchanged
   1.0.0/
     trajectories.zip
-    <study>-points.zip
     shared.zip
     release.yaml
     *.yaml                       saved layer and sampler settings
+    rasters/
+      archives.csv
+      <study>.zip
+    points/
+      <study>.zip
     files/
       <study>.csv.gz
       shared.csv.gz
 ```
 
-Use `https://data.csail.mit.edu/movebench/` as the public base URL, consistent with the existing archive list. New assets are published under `https://data.csail.mit.edu/movebench/1.0.0/`; existing ZIPs keep their current URLs directly under the base URL. The `release_builds/1.0.0` directory in the packaging example is a temporary build directory. After checking its contents, publish those contents in the new hosted subdirectory. Do not write a package over the existing ZIPs or change their embedded metadata; new metadata is supplied by the new archives and file lists.
+Use `https://data.csail.mit.edu/movebench/` as the public base URL. Release assets are served from `https://data.csail.mit.edu/movebench/1.0.0/`. For example, the raster ZIP for `acacio_967b7813` is served from `1.0.0/rasters/acacio_967b7813.zip` under that base URL. The `release_builds/1.0.0` directory in the packaging example is a temporary build directory. After checking its contents, publish them in the hosted release directory.
+
+For this release candidate, move the 147 existing raster ZIPs and 147 existing point-data ZIPs into the directories above. These are filename and directory changes on the same filesystem; keep the ZIP contents intact. Replace the old raster archive CSV with `rasters/archives.csv`, recording the new filenames and public addresses. Update the hosted per-study file lists and their installed copies to use those addresses, retaining the actual filenames inside each ZIP. The old ZIP addresses will stop working. Keep a record of the moves and backups of the tables for this one-time operation. Website replacement is separate work.
+
+The hosted directory layout does not change the installed data layout: both drafts and final releases use `releases/<version>/studies/<study>/points/` and `rasters/` for their extracted data. Corrected study and point-data descriptions already supplied by `trajectories.zip` continue to take precedence over older descriptions inside the reused ZIPs.
 
 The maintainer prepares the full recipe, runs packaging, and publishes the new ZIPs, file lists, and definitions. Verify a real selected download that combines the original raster archives with the new files. Only then set `LATEST_RELEASE` to `"1.0.0"`. Python package versions and data release versions remain independent.
 
 After packaging, the maintainer adopts the current local files through one-time directory moves. `data/rasters/` currently points to `/archive/vision/beery/movebench`. On that filesystem, move `studies/` to `releases/1.0.0/studies/`, `human_impact_index/` to `releases/1.0.0/shared/hii/`, and `bioclim/` to `releases/1.0.0/shared/bioclim/`. Keep these as directory renames on that filesystem, without copying file contents.
 
-Install the final release settings, file lists, saved observation tables, and updated study/point/normalization JSONs into that location. Leave the existing raster and point-array files in place. Update configured HII/Bioclim paths. This adoption of local study data must not move or modify anything under `zips_v1.0/`. Document this maintainer operation; do not build a general migration tool or make staging perform it.
+Install the final release settings, file lists, saved observation tables, and updated study/point/normalization JSONs into that location. Leave the existing raster and point-array files in place. Update configured HII/Bioclim paths. This local-data adoption is separate from reorganizing the hosted ZIPs above. Document this maintainer operation; do not build a general migration tool or make staging perform it.
 
 Existing benchmark results need a separate one-time migration because the release, absolute data-root path, and preparation fingerprint now affect run directory names. Existing runs store their resolved settings in `resolved_run.json`; predictions, metrics, training histories, and model checkpoints are stored alongside that file. Reuse those outputs when the underlying experiment and data are unchanged.
 
@@ -384,7 +392,7 @@ The required saved observation pairs, all four download filters, and uncompresse
 
 Two working assumptions remain explicit. First, a user may need a newer `movebench` package to use a future release and its new reuse features; their older downloaded data should remain usable. Second, the supplied rasters and point arrays are accepted as corresponding to the stated preparation inputs. This work does not re-audit that scientific relationship.
 
-The hosting directory and URL layout are settled in section 9. Before publication, verify that the web server serves the new `1.0.0/` subdirectory at the stated URL, that the original archive URLs remain available, that there is sufficient space for the new ZIPs, and that the new hosted files support HTTP range requests. These are deployment facts to verify, not reasons to expand the release software. The mechanism for future local storage savings remains deliberately undecided.
+The hosting directory and URL layout are settled in section 9. Before publication, verify that the web server serves the `1.0.0/` subdirectory and the reorganized ZIPs at their stated URLs, that there is sufficient space for newly created ZIPs, and that the hosted files support HTTP range requests. These are deployment facts to verify, not reasons to expand the release software. The mechanism for future local storage savings remains deliberately undecided.
 
 ## 11. Known unavailable study/interval combinations
 
@@ -394,25 +402,25 @@ The existing selection rules accept intervals of 30–90 minutes for 1h, 6–18 
 
 | Study | Interval | Reason to record |
 |---|---|---|
-| `BastilleRousseau_9eaf99f2_raw_merged_Chelonoidis_hoodensis` | 1h | Shortest separation between training observations is 11.97 hours; none fit 30–90 minutes. |
-| `Beck_0b812dab_raw_merged` | 1h | Shortest separation is 3.92 hours; none fit 30–90 minutes. |
-| `Boyce_3a171441_raw_merged` | 1h | Shortest separation is 1.96 hours; none fit 30–90 minutes. |
-| `Chynoweth_161b478c_raw_merged` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
-| `Eby_c5d8e38f_raw_merged` | 7d | Longest training track segment after applying the existing gap rule is 51.86 hours, below the required 84 hours. |
-| `Matthes_316cff40_raw_merged` | 1h | Shortest separation is 3 hours; none fit 30–90 minutes. |
-| `Pezzo_2f7d3d21_raw_merged` | 7d | Longest training track segment after applying the existing gap rule is 67.73 hours, below the required 84 hours. |
-| `Power_6360747f_raw_merged` | 1h | Shortest separation is 23.97 hours; none fit 30–90 minutes. |
-| `Power_6360747f_raw_merged` | 12h | Shortest separation is 23.97 hours; none fit 6–18 hours. |
-| `Power_b06f7d4d_raw_merged` | 1h | Shortest separation is 5.96 hours; none fit 30–90 minutes. |
-| `Prugh_e7808391_raw_merged_Canis_latrans` | 1h | The sole pair within 30–90 minutes starts at the animal's first observation, so its incoming direction cannot be determined. No training examples remain. |
-| `Prugh_e7808391_raw_merged_Lynx_rufus` | 1h | Shortest separation is 2.22 hours; none fit 30–90 minutes. |
-| `Scasta_2facc53d_raw_merged` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
-| `Wicks_d7a990d0_raw_merged` | 1h | Shortest separation is 4.96 hours; none fit 30–90 minutes. |
+| `bastillerousseau_9eaf99f2_chelonoidis_hoodensis` | 1h | Shortest separation between training observations is 11.97 hours; none fit 30–90 minutes. |
+| `beck_0b812dab` | 1h | Shortest separation is 3.92 hours; none fit 30–90 minutes. |
+| `boyce_3a171441` | 1h | Shortest separation is 1.96 hours; none fit 30–90 minutes. |
+| `chynoweth_161b478c` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
+| `eby_c5d8e38f` | 7d | Longest training track segment after applying the existing gap rule is 51.86 hours, below the required 84 hours. |
+| `matthes_316cff40` | 1h | Shortest separation is 3 hours; none fit 30–90 minutes. |
+| `pezzo_2f7d3d21` | 7d | Longest training track segment after applying the existing gap rule is 67.73 hours, below the required 84 hours. |
+| `power_6360747f` | 1h | Shortest separation is 23.97 hours; none fit 30–90 minutes. |
+| `power_6360747f` | 12h | Shortest separation is 23.97 hours; none fit 6–18 hours. |
+| `power_b06f7d4d` | 1h | Shortest separation is 5.96 hours; none fit 30–90 minutes. |
+| `prugh_e7808391_canis_latrans` | 1h | The sole pair within 30–90 minutes starts at the animal's first observation, so its incoming direction cannot be determined. No training examples remain. |
+| `prugh_e7808391_lynx_rufus` | 1h | Shortest separation is 2.22 hours; none fit 30–90 minutes. |
+| `scasta_2facc53d` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
+| `wicks_d7a990d0` | 1h | Shortest separation is 4.96 hours; none fit 30–90 minutes. |
 | `aikens2024_pronghorn` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
 | `aikens2025_pronghorn` | 1h | Shortest separation is 2 hours; none fit 30–90 minutes. |
 | `amtdeer_wgs84` | 1h | Shortest separation is 5.96 hours; none fit 30–90 minutes. |
-| `cazzi2016_hyena` | 1h | Shortest separation is 1.95 hours; none fit 30–90 minutes. |
-| `hooten2018_mountain_lion_AM80` | 1h | Shortest separation is 2.96 hours; none fit 30–90 minutes. |
+| `cozzi2016_hyena` | 1h | Shortest separation is 1.95 hours; none fit 30–90 minutes. |
+| `hooten2018_mountain_lion_am80` | 1h | Shortest separation is 2.96 hours; none fit 30–90 minutes. |
 | `potts2022_pig` | 1h | Shortest separation is 1.95 hours; none fit 30–90 minutes. |
 | `tsavo_lions` | 1h | Shortest separation is 4 hours; none fit 30–90 minutes. |
 

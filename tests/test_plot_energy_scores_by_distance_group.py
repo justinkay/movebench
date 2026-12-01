@@ -35,7 +35,7 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
             ):
                 cached_aggregate, cached_counts = (
                     energy_plot.load_or_build_plot_data(
-                        Path("studies.csv"),
+                        Path("citations.csv"),
                         Path("traits.csv"),
                         cache_path,
                         refresh_cache=False,
@@ -92,12 +92,12 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
                     with self.subTest(previous=previous, refresh=refresh):
                         pd.to_pickle({"data_selection": previous} if previous else {}, cache_path)
                         energy_plot.load_or_build_plot_data(
-                            Path("studies.csv"), Path("traits.csv"), cache_path,
+                            Path("citations.csv"), Path("traits.csv"), cache_path,
                             refresh_cache=refresh,
                         )
                         cached = pd.read_pickle(cache_path)
                         self.assertEqual(cached["data_selection"], selection)
-                        build.assert_called_with(Path("studies.csv"), Path("traits.csv"), **selection)
+                        build.assert_called_with(Path("citations.csv"), Path("traits.csv"), **selection)
                         load.assert_called_with(data_selection=selection)
 
         pd.testing.assert_frame_equal(cached["aggregate"], aggregate)

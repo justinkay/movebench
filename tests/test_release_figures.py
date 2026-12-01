@@ -25,8 +25,8 @@ class ReleaseFiguresTest(unittest.TestCase):
             {"release": "1.0.0", "data_root": str(self.root / "data-b")},
             {"release": None, "data_root": str(self.root / "data-a")},
         ]
-        self.studies_csv = self.root / "studies.csv"
-        self.studies_csv.write_text("study_name,study_species\nfixture,Animal\n")
+        self.citations_csv = self.root / "citations.csv"
+        self.citations_csv.write_text("study_id,citation,species\nfixture,Citation,Animal\n")
         self.traits_csv = self.root / "traits.csv"
         self.traits_csv.write_text("study_species,study_species_original,group\nAnimal,Animal,Mammals\n")
         for index, (selection, distance) in enumerate(zip(self.selections, [.1, 1., 7., .05])):
@@ -46,7 +46,7 @@ class ReleaseFiguresTest(unittest.TestCase):
     def test_trajectory_reads_and_averages_follow_the_selected_data(self):
         for index, selection in enumerate(self.selections):
             with self.subTest(selection=selection):
-                groups = energy_plot.build_study_groups(self.studies_csv, self.traits_csv, **selection)
+                groups = energy_plot.build_study_groups(self.citations_csv, self.traits_csv, **selection)
                 self.assertEqual(groups["distance_bin"].tolist(), [["short", "medium", "long", "short"][index]])
                 rows = []
                 for method, score in [("baseline_nomove", 10.), ("issf_linear", index + 1.)]:
@@ -122,7 +122,7 @@ class ReleaseFiguresTest(unittest.TestCase):
                 self.subTest(options=options),
                 patch.object(sys, "argv", ["table", "--output", str(output), *options]),
                 patch.object(latex_table, "MAIN_RESULTS_EXPERIMENT", module),
-                patch.object(latex_table, "STUDY_CITATIONS_PATH", citations),
+                patch.object(latex_table, "DEFAULT_CITATIONS_CSV", citations),
                 patch.object(latex_table, "load_plot_results", return_value=rows) as load,
             ):
                 latex_table.main()

@@ -188,7 +188,7 @@ class ReleaseDownloadTest(unittest.TestCase):
                         "rasters_hash": plan.rasters_hash, "sampler_hash": self.sampler_hash,
                         "band_stats": {band: {"mean": 0., "std": 1.} for band in bands},
                     }))
-            prefix = f"land/rasters/{plan.rasters_hash}"
+            prefix = f"old-land/rasters/{plan.rasters_hash}"
             raster_members[f"{prefix}/chips_meta.json"] = "{}"
             for point in (1, 2, 3):
                 raster_members[f"{prefix}/chips/high_res/{point:05d}.tif"] = tiff_bytes(len(REGISTRY.get("landsat").bands))
@@ -323,7 +323,7 @@ class ReleaseDownloadTest(unittest.TestCase):
                     layer, bounds_latlon=(-.1, -.1, .1, .1), timestamp=pd.Timestamp("2021-01-01"),
                 )
                 np.testing.assert_array_equal(raster.array, np.ones_like(raster.array))
-            vector, _ = moveformer_taxon_for_study("Accio_967b7813_raw_merged")
+            vector, _ = moveformer_taxon_for_study("acacio_967b7813")
             assert vector.size > 0
             runs = planning.expand_experiment(planning.load_experiment("experiment.py"))
             assert len(runs) == 2, runs
@@ -826,7 +826,7 @@ class ReleaseDownloadTest(unittest.TestCase):
         state = json.loads((study.study_dir / ".movebench_zip_download/state.json").read_text())["files"]
         by_suffix = {Path(name).name: item for name, item in state.items()}
         self.assertEqual(by_suffix["dem.env.npy"]["archive"], self.base + "1.1.0/changed.zip")
-        self.assertEqual(by_suffix["dem.valid.npy"]["archive"], self.base + "1.0.0/land-points.zip")
+        self.assertEqual(by_suffix["dem.valid.npy"]["archive"], self.base + "1.0.0/points/land.zip")
         self.assertEqual(by_suffix["00002.tif"]["archive"], self.old_url)
 
 

@@ -1,215 +1,215 @@
 publication_url: https://data.csail.mit.edu/movebench/
 studies:
-- Accio_967b7813_raw_merged
-- BartlamBrooks_c9b4f9b5_raw_merged
-- BastilleRousseau_12f99da9_raw_merged_Chelonoidis_hoodensis
-- BastilleRousseau_12f99da9_raw_merged_Chelonoidis_porteri
-- BastilleRousseau_9eaf99f2_raw_merged_Chelonoidis_donfaustoi
-- BastilleRousseau_9eaf99f2_raw_merged_Chelonoidis_hoodensis
-- BastilleRousseau_9eaf99f2_raw_merged_Chelonoidis_porteri
-- BastilleRousseau_f9b4b052_raw_merged
-- Batbayar_1e31df42_raw_merged
-- Batbayar_26c82518_raw_merged
-- Beck_0b812dab_raw_merged
-- Bellan_48c93576_raw_merged
-- Bildstein_3e431f5b_raw_merged_Cathartes_aura
-- Bildstein_3e431f5b_raw_merged_Coragyps_atratus
-- Bildstein_b6a0d056_raw_merged
-- Borrmann_7528b6f8_raw_merged
-- Boyce_3a171441_raw_merged
-- Buitendijk_8318572a_raw_merged_Anser_albifrons
-- Buitendijk_8318572a_raw_merged_Anser_anser
-- Buitendijk_8318572a_raw_merged_Branta_leucopsis
-- Byholm_10bb3544_raw_merged
-- Byholm_aae3de22_raw_merged
-- Cabot_2769c15e_raw_merged
-- Carter_28708a9c_raw_merged
-- Choden_e3343be6_raw_merged
-- Christopher_cd4e676d_raw_merged_Cathartes_melambrotus
-- Christopher_cd4e676d_raw_merged_Sarcoramphus_papa
-- Chynoweth_161b478c_raw_merged
-- Cross_4917e970_raw_merged
-- Cruz_b118f49f_raw_merged
-- Eby_c5d8e38f_raw_merged
-- Efrat_9d8e2a5a_raw_merged
-- Fiedler_lifetrack_stork_all
-- Fifield_4362d62f_raw_merged
-- Fischer_b624221e_raw_merged
-- Fleishman_fb9f260b_raw_merged
-- Friedemann_c92d9814_raw_merged_Buteo_rufinus
-- Friedemann_c92d9814_raw_merged_Circaetus_gallicus
-- Garthe_335a3479_raw_merged
-- Garthe_ae7b0b8c_raw_merged
-- Geary_a398b445_raw_merged
-- Glass_fa3e16ed_raw_merged
-- Graf_e3df6f82_raw_merged
-- Griffin_644e46c6_raw_merged
-- Guerra_71fc09c6_raw_merged
-- Harel_84c84bcd_raw_merged
-- Hays_bd9f2614_raw_merged_Eretmochelys_imbricata
-- Hays_df53968d_raw_merged
-- Hebblewhite_dce434f5_raw_merged
-- Hebblewhite_fb867768_raw_merged
-- HernandezPliego_225f9132_raw_merged
-- Holland_c32173e9_raw_merged
-- Ilyashenko_d52006ff_raw_merged
-- Ilyashenko_e82ecc51_raw_merged
-- Irvine_4c7988df_raw_merged
-- Irvine_a6f0c2e4_raw_merged
-- Isbell_5f9fad19_raw_merged
-- Jeglinski_12a063ce_raw_merged
-- Jennings_f577908f_raw_merged
-- Kays_c73c7698_raw_merged_Ateles_geoffroyi
-- Kays_c73c7698_raw_merged_Cebus_capucinus
-- Kays_c73c7698_raw_merged_Nasua_narica
-- Kays_c73c7698_raw_merged_Pecari_tajacu
-- Kays_c73c7698_raw_merged_Potos_flavus
-- Khaewphakdee_bc7febf2_raw_merged
-- KiddWeaver_97abc24d_raw_merged
-- Kleyheeg_64a804f1_raw_merged
-- Klzsch_22d42221_2e9dace9_all
-- Klzsch_a61cb8c5_raw_merged_Anser_brachyrhynchus
-- Klzsch_a61cb8c5_raw_merged_Branta_leucopsis
-- LaPoint_8d40ab81_raw_merged
-- Lago_8b91498b_raw_merged
-- Lamb_cec3bcf7_raw_merged
-- Latham_c0de801a_raw_merged
-- Lidgard_1a65b7b8_raw_merged
-- Mallory_91804022_raw_merged
-- Matthes_316cff40_raw_merged
-- McConnell_48f3a4ac_raw_merged
-- McMahon_0bd4ff73_raw_merged
-- Medici_e2fe5582_raw_merged_Tapirus_terrestris
-- Mertes_a41015db_raw_merged
-- Morato_8fed4a87_raw_merged
-- Morganti_8371ef00_raw_merged
-- Mskens_08b6b850_raw_merged
-- Naniwadekar_35a868e5_raw_merged_Buceros_bicornis
-- Naniwadekar_35a868e5_raw_merged_Rhyticeros_undulatus
-- Newman_e7d1c177_raw_merged
-- Padget_12d8637e_raw_merged
-- Patrcio_c2bfb336_raw_merged
-- Pezzo_2f7d3d21_raw_merged
-- Piironen_cd62a27e_raw_merged
-- PillcoHuarcaya_4d453649_raw_merged
-- Pokrovsky_a1d2d3ab_raw
-- Porteus_86f58f48_raw_merged
-- Power_6360747f_raw_merged
-- Power_b06f7d4d_raw_merged
-- Prugh_e7808391_raw_merged_Canis_latrans
-- Prugh_e7808391_raw_merged_Lynx_rufus
-- Ronconi_4f193d93_raw_merged
-- Ronconi_70744563_raw_merged
-- Roshier_f7b38cdd_raw_merged
-- Scasta_2facc53d_raw_merged
-- Schloesing_a51b51e0_raw_merged
-- Schweitzer_5075cbbc_raw_merged
-- Schwemmer_aa260e37_raw_merged
-- Serieys_7de63cc4_raw_merged
-- Serieys_ed70c4c7_raw_Lynx_rufus
-- Serieys_ed70c4c7_raw_Urocyon_cinereoargenteus
-- Serieys_fd28aac2_raw_merged
-- Setyawan_0425c92c_raw_merged
-- Sherub_5672a811_raw_merged
-- Slotow_b777279a_raw_merged
-- Spiegel_5935dd02_raw_merged_Gyps_africanus
-- Spiegel_5935dd02_raw_merged_Torgos_tracheliotus
-- Spiegel_77b4dd70_raw_merged_Gyps_africanus
-- Todd_3cef8e9d_raw_merged
-- Toivonen_338388ea_raw_merged
-- Wagner_6f734b0f_raw_merged
-- Wall_38e05433_raw_merged
-- WarretRodrigues_5a280544_raw_merged_Vulpes_lagopus
-- WarretRodrigues_5a280544_raw_merged_Vulpes_vulpes
-- WarwickEvans_8e78d67d_raw_merged
-- Wicks_d7a990d0_raw_merged
+- acacio_967b7813
+- bartlambrooks_c9b4f9b5
+- bastillerousseau_12f99da9_chelonoidis_hoodensis
+- bastillerousseau_12f99da9_chelonoidis_porteri
+- bastillerousseau_9eaf99f2_chelonoidis_donfaustoi
+- bastillerousseau_9eaf99f2_chelonoidis_hoodensis
+- bastillerousseau_9eaf99f2_chelonoidis_porteri
+- bastillerousseau_f9b4b052
+- batbayar_1e31df42
+- batbayar_26c82518
+- beck_0b812dab
+- bellan_48c93576
+- bildstein_3e431f5b_cathartes_aura
+- bildstein_3e431f5b_coragyps_atratus
+- bildstein_b6a0d056
+- borrmann_7528b6f8
+- boyce_3a171441
+- buitendijk_8318572a_anser_albifrons
+- buitendijk_8318572a_anser_anser
+- buitendijk_8318572a_branta_leucopsis
+- byholm_10bb3544
+- byholm_aae3de22
+- cabot_2769c15e
+- carter_28708a9c
+- choden_e3343be6
+- beirne_cd4e676d_cathartes_melambrotus
+- beirne_cd4e676d_sarcoramphus_papa
+- chynoweth_161b478c
+- cross_4917e970
+- cruz_b118f49f
+- eby_c5d8e38f
+- efrat_9d8e2a5a
+- fiedler_lifetrack_stork_all
+- fifield_4362d62f
+- fischer_b624221e
+- fleishman_fb9f260b
+- friedemann_c92d9814_buteo_rufinus
+- friedemann_c92d9814_circaetus_gallicus
+- garthe_335a3479
+- garthe_ae7b0b8c
+- geary_a398b445
+- glass_fa3e16ed
+- graf_e3df6f82
+- griffin_644e46c6
+- guerra_71fc09c6
+- harel_84c84bcd
+- hays_bd9f2614_eretmochelys_imbricata
+- hays_df53968d
+- hebblewhite_dce434f5
+- hebblewhite_fb867768
+- hernandezpliego_225f9132
+- holland_c32173e9
+- ilyashenko_d52006ff
+- ilyashenko_e82ecc51
+- irvine_4c7988df
+- irvine_a6f0c2e4
+- isbell_5f9fad19
+- jeglinski_12a063ce
+- jennings_f577908f
+- kays_c73c7698_ateles_geoffroyi
+- kays_c73c7698_cebus_capucinus
+- kays_c73c7698_nasua_narica
+- kays_c73c7698_pecari_tajacu
+- kays_c73c7698_potos_flavus
+- khaewphakdee_bc7febf2
+- kiddweaver_97abc24d
+- kleyheeg_64a804f1
+- kolzsch_22d42221_2e9dace9_all
+- kolzsch_a61cb8c5_anser_brachyrhynchus
+- kolzsch_a61cb8c5_branta_leucopsis
+- lapoint_8d40ab81
+- lago_8b91498b
+- lamb_cec3bcf7
+- latham_c0de801a
+- lidgard_1a65b7b8
+- mallory_91804022
+- matthes_316cff40
+- mcconnell_48f3a4ac
+- mcmahon_0bd4ff73
+- medici_e2fe5582_tapirus_terrestris
+- mertes_a41015db
+- morato_8fed4a87
+- morganti_8371ef00
+- muskens_08b6b850
+- naniwadekar_35a868e5_buceros_bicornis
+- naniwadekar_35a868e5_rhyticeros_undulatus
+- newman_e7d1c177
+- padget_12d8637e
+- patricio_c2bfb336
+- pezzo_2f7d3d21
+- piironen_cd62a27e
+- pillcohuarcaya_4d453649
+- pokrovsky_a1d2d3ab
+- porteus_86f58f48
+- power_6360747f
+- power_b06f7d4d
+- prugh_e7808391_canis_latrans
+- prugh_e7808391_lynx_rufus
+- ronconi_4f193d93
+- ronconi_70744563
+- roshier_f7b38cdd
+- scasta_2facc53d
+- schloesing_a51b51e0
+- schweitzer_5075cbbc
+- schwemmer_aa260e37
+- serieys_7de63cc4
+- serieys_ed70c4c7_lynx_rufus
+- serieys_ed70c4c7_urocyon_cinereoargenteus
+- serieys_fd28aac2
+- setyawan_0425c92c
+- sherub_5672a811
+- slotow_b777279a
+- spiegel_5935dd02_gyps_africanus
+- spiegel_5935dd02_torgos_tracheliotus
+- spiegel_77b4dd70_gyps_africanus
+- todd_3cef8e9d
+- toivonen_338388ea
+- wagner_6f734b0f
+- wall_38e05433
+- warretrodrigues_5a280544_vulpes_lagopus
+- warretrodrigues_5a280544_vulpes_vulpes
+- warwickevans_8e78d67d
+- wicks_d7a990d0
 - aikens2024_pronghorn
 - aikens2025_pronghorn
 - amtdeer_wgs84
-- cagnacci_eurodeer_Alta_Val_di_Non_Cervus_elaphus
-- cagnacci_eurodeer_Bondone_Capreolus_capreolus
-- cagnacci_eurodeer_Val_Rendena_Cervus_elaphus
-- cazzi2016_hyena
+- cagnacci_eurodeer_alta_val_di_non_cervus_elaphus
+- cagnacci_eurodeer_bondone_capreolus_capreolus
+- cagnacci_eurodeer_val_rendena_cervus_elaphus
+- cozzi2016_hyena
 - costa2024_elephant_seals
-- dEntremont_831030a3_raw_merged
+- dentremont_831030a3
 - egan2025_deer
 - forrest2024_buffalo
-- gstsdttir_d4074e60_raw_merged
-- hooten2018_mountain_lion_AM80
-- killian_elephants
-- klappstein2024_smoothSSF_data_petrel
-- krbal_a8224f36_raw_merged
+- agustsdottir_d4074e60
+- hooten2018_mountain_lion_am80
+- kilian_elephants
+- klappstein2024_smoothssf_data_petrel
+- skrabal_a8224f36
 - potts2022_pig
 - stabach2020_wildebeest
 - tsavo_lions
-- vanToor_1111b046_raw_merged_Anas_platyrhynchos
-- vanToor_86f824b7_raw_merged
-- vanderJeugd_181634a2_raw_merged
+- vantoor_1111b046_anas_platyrhynchos
+- vantoor_86f824b7
+- vanderjeugd_181634a2
 - wilson2018_sea_lion_telemetry
-- ydelis_346009bb_raw_merged
+- zydelis_346009bb
 named_sets:
   mini:
   - forrest2024_buffalo
-  - Bellan_48c93576_raw_merged
-  - Garthe_ae7b0b8c_raw_merged
+  - bellan_48c93576
+  - garthe_ae7b0b8c
   - aikens2024_pronghorn
   - costa2024_elephant_seals
-  - Accio_967b7813_raw_merged
-  - BartlamBrooks_c9b4f9b5_raw_merged
-  - Lago_8b91498b_raw_merged
-  - Bildstein_b6a0d056_raw_merged
-  - BastilleRousseau_9eaf99f2_raw_merged_Chelonoidis_porteri
+  - acacio_967b7813
+  - bartlambrooks_c9b4f9b5
+  - lago_8b91498b
+  - bildstein_b6a0d056
+  - bastillerousseau_9eaf99f2_chelonoidis_porteri
   marine:
-  - Borrmann_7528b6f8_raw_merged
-  - Buitendijk_8318572a_raw_merged_Anser_albifrons
-  - Buitendijk_8318572a_raw_merged_Anser_anser
-  - Buitendijk_8318572a_raw_merged_Branta_leucopsis
-  - Byholm_10bb3544_raw_merged
-  - Byholm_aae3de22_raw_merged
-  - Cabot_2769c15e_raw_merged
-  - Cruz_b118f49f_raw_merged
-  - Eby_c5d8e38f_raw_merged
-  - Fifield_4362d62f_raw_merged
-  - Garthe_335a3479_raw_merged
-  - Garthe_ae7b0b8c_raw_merged
-  - Geary_a398b445_raw_merged
-  - Griffin_644e46c6_raw_merged
-  - Hays_bd9f2614_raw_merged_Eretmochelys_imbricata
-  - Hays_df53968d_raw_merged
-  - Ilyashenko_e82ecc51_raw_merged
-  - Irvine_4c7988df_raw_merged
-  - Irvine_a6f0c2e4_raw_merged
-  - Jeglinski_12a063ce_raw_merged
+  - borrmann_7528b6f8
+  - buitendijk_8318572a_anser_albifrons
+  - buitendijk_8318572a_anser_anser
+  - buitendijk_8318572a_branta_leucopsis
+  - byholm_10bb3544
+  - byholm_aae3de22
+  - cabot_2769c15e
+  - cruz_b118f49f
+  - eby_c5d8e38f
+  - fifield_4362d62f
+  - garthe_335a3479
+  - garthe_ae7b0b8c
+  - geary_a398b445
+  - griffin_644e46c6
+  - hays_bd9f2614_eretmochelys_imbricata
+  - hays_df53968d
+  - ilyashenko_e82ecc51
+  - irvine_4c7988df
+  - irvine_a6f0c2e4
+  - jeglinski_12a063ce
   - Kays_c8aac319_raw_merged
   - Kikillus_75d6171c_raw_merged
-  - Klzsch_22d42221_2e9dace9_all
-  - Klzsch_a61cb8c5_raw_merged_Anser_brachyrhynchus
-  - Klzsch_a61cb8c5_raw_merged_Branta_leucopsis
-  - Lago_8b91498b_raw_merged
-  - Lamb_cec3bcf7_raw_merged
-  - Lidgard_1a65b7b8_raw_merged
-  - Mallory_91804022_raw_merged
-  - Matthes_316cff40_raw_merged
-  - McConnell_48f3a4ac_raw_merged
-  - Padget_12d8637e_raw_merged
-  - Patrcio_c2bfb336_raw_merged
-  - Pezzo_2f7d3d21_raw_merged
-  - Piironen_cd62a27e_raw_merged
-  - Ronconi_4f193d93_raw_merged
-  - Ronconi_70744563_raw_merged
-  - Schwemmer_aa260e37_raw_merged
-  - Setyawan_0425c92c_raw_merged
-  - Toivonen_338388ea_raw_merged
-  - WarwickEvans_8e78d67d_raw_merged
+  - kolzsch_22d42221_2e9dace9_all
+  - kolzsch_a61cb8c5_anser_brachyrhynchus
+  - kolzsch_a61cb8c5_branta_leucopsis
+  - lago_8b91498b
+  - lamb_cec3bcf7
+  - lidgard_1a65b7b8
+  - mallory_91804022
+  - matthes_316cff40
+  - mcconnell_48f3a4ac
+  - padget_12d8637e
+  - patricio_c2bfb336
+  - pezzo_2f7d3d21
+  - piironen_cd62a27e
+  - ronconi_4f193d93
+  - ronconi_70744563
+  - schwemmer_aa260e37
+  - setyawan_0425c92c
+  - toivonen_338388ea
+  - warwickevans_8e78d67d
   - costa2024_elephant_seals
-  - dEntremont_831030a3_raw_merged
-  - klappstein2024_smoothSSF_data_petrel
-  - krbal_a8224f36_raw_merged
-  - vanToor_1111b046_raw_merged_Anas_platyrhynchos
-  - vanToor_86f824b7_raw_merged
-  - vanderJeugd_181634a2_raw_merged
+  - dentremont_831030a3
+  - klappstein2024_smoothssf_data_petrel
+  - skrabal_a8224f36
+  - vantoor_1111b046_anas_platyrhynchos
+  - vantoor_86f824b7
+  - vanderjeugd_181634a2
   - wilson2018_sea_lion_telemetry
-  - ydelis_346009bb_raw_merged
+  - zydelis_346009bb
 timescales:
   1h:
     layers_config: ../layers/all_ae_1h_1h.yaml
@@ -229,36 +229,36 @@ splits:
 - test_temporal
 - test_individual
 unsupported:
-  BastilleRousseau_9eaf99f2_raw_merged_Chelonoidis_hoodensis:
+  bastillerousseau_9eaf99f2_chelonoidis_hoodensis:
     1h: Shortest separation between training observations is 11.97 hours; none fit
       30-90 minutes.
-  Beck_0b812dab_raw_merged:
+  beck_0b812dab:
     1h: Shortest separation is 3.92 hours; none fit 30-90 minutes.
-  Boyce_3a171441_raw_merged:
+  boyce_3a171441:
     1h: Shortest separation is 1.96 hours; none fit 30-90 minutes.
-  Chynoweth_161b478c_raw_merged:
+  chynoweth_161b478c:
     1h: Shortest separation is 2 hours; none fit 30-90 minutes.
-  Eby_c5d8e38f_raw_merged:
+  eby_c5d8e38f:
     7d: Longest training track segment after applying the existing gap rule is 51.86
       hours, below the required 84 hours.
-  Matthes_316cff40_raw_merged:
+  matthes_316cff40:
     1h: Shortest separation is 3 hours; none fit 30-90 minutes.
-  Pezzo_2f7d3d21_raw_merged:
+  pezzo_2f7d3d21:
     7d: Longest training track segment after applying the existing gap rule is 67.73
       hours, below the required 84 hours.
-  Power_6360747f_raw_merged:
+  power_6360747f:
     1h: Shortest separation is 23.97 hours; none fit 30-90 minutes.
     12h: Shortest separation is 23.97 hours; none fit 6-18 hours.
-  Power_b06f7d4d_raw_merged:
+  power_b06f7d4d:
     1h: Shortest separation is 5.96 hours; none fit 30-90 minutes.
-  Prugh_e7808391_raw_merged_Canis_latrans:
+  prugh_e7808391_canis_latrans:
     1h: The sole pair within 30-90 minutes starts at the animal's first observation,
       so its incoming direction cannot be determined. No training examples remain.
-  Prugh_e7808391_raw_merged_Lynx_rufus:
+  prugh_e7808391_lynx_rufus:
     1h: Shortest separation is 2.22 hours; none fit 30-90 minutes.
-  Scasta_2facc53d_raw_merged:
+  scasta_2facc53d:
     1h: Shortest separation is 2 hours; none fit 30-90 minutes.
-  Wicks_d7a990d0_raw_merged:
+  wicks_d7a990d0:
     1h: Shortest separation is 4.96 hours; none fit 30-90 minutes.
   aikens2024_pronghorn:
     1h: Shortest separation is 2 hours; none fit 30-90 minutes.
@@ -266,9 +266,9 @@ unsupported:
     1h: Shortest separation is 2 hours; none fit 30-90 minutes.
   amtdeer_wgs84:
     1h: Shortest separation is 5.96 hours; none fit 30-90 minutes.
-  cazzi2016_hyena:
+  cozzi2016_hyena:
     1h: Shortest separation is 1.95 hours; none fit 30-90 minutes.
-  hooten2018_mountain_lion_AM80:
+  hooten2018_mountain_lion_am80:
     1h: Shortest separation is 2.96 hours; none fit 30-90 minutes.
   potts2022_pig:
     1h: Shortest separation is 1.95 hours; none fit 30-90 minutes.

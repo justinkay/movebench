@@ -30,7 +30,7 @@ from movebench.trajectories import (
 )
 
 MAIN_RESULTS_EXPERIMENT = paths.repo_root() / "experiments" / "main_results.py"
-DEFAULT_STUDIES_CSV = paths.repo_root() / "MoveBench Studies V2.csv"
+DEFAULT_CITATIONS_CSV = Path(__file__).with_name("study_citations.csv")
 DEFAULT_TRAITS_CSV = (
     paths.repo_root().parent
     / "movebench-figures"
@@ -88,36 +88,10 @@ METHOD_COLORS = {
     "moveformer_perstudy": "#669bbc",
     "moveformer_full_predictonly": "#669bbc",# "#7b2cbf",
 }
-STUDY_ID_OVERRIDES = {
-    (
-        "Antarctic Petrel",
-        "Thalassoica antarctica",
-    ): "klappstein2024_smoothSSF_data_petrel",
-    (
-        "Fiedler_0a3ec70a; Fiedler_520a64ae; Fiedler_5f8c5199",
-        "Ciconia ciconia",
-    ): "Fiedler_lifetrack_stork_all",
-    (
-        "Klzsch_22d42221; Klzsch_2e9dace9",
-        "Anser albifrons",
-    ): "Klzsch_22d42221_2e9dace9_all",
-    ("AMT Deer", "Cervus elaphus"): "amtdeer_wgs84",
-    ("Alaska Sea Lion", "Eumetopias jubatus"): "wilson2018_sea_lion_telemetry",
-    ("Australia water buffalo", "Bubalus bubalis"): "forrest2024_buffalo",
-    ("Botswana Hyena", "Crocuta crocuta"): "cazzi2016_hyena",
-    ("Colorado Mountain Lion", "Puma concolor"): "hooten2018_mountain_lion_AM80",
-    ("Desert Pronghorn", "Antilocapra americana"): "aikens2025_pronghorn",
-    ("Elephant seal", "Mirounga angustirostris"): "costa2024_elephant_seals",
-    ("Illinois Deer", "Odocoileus virginianus"): "egan2025_deer",
-    ("Kenya Wildebeast", "Connochaetes taurinus"): "stabach2020_wildebeest",
-    ("Mississippi Pig", "Sus scrofa"): "potts2022_pig",
-    ("Mountain Pronghorn", "Antilocapra americana"): "aikens2024_pronghorn",
-    ("Namibia Elephants", "Loxodonta africana"): "killian_elephants",
-    ("Tsavo Lions", "Panthera leo"): "tsavo_lions",
-}
 DETAIL_GROUP_OVERRIDES = {
-    ("Setyawan_0425c92c", "Mobula"): "Marine Sharks and Rays",
-    ("Botswana Hyena", "Crocuta crocuta"): "Terrestrial Mammals",
+    "cozzi2016_hyena": "Terrestrial Mammals",
+    "warretrodrigues_5a280544_vulpes_lagopus": "Terrestrial Mammals",
+    "eby_c5d8e38f": "Birds",
 }
 
 def _method_label(method: str) -> str:
@@ -129,30 +103,6 @@ def _method_label(method: str) -> str:
         .replace("_", " ")
         .replace("randomwalk", "crw")
     )
-
-
-def _resolve_study_id(
-    study_name: str,
-    study_species: str,
-    available_study_ids: set[str],
-) -> str | None:
-    override = STUDY_ID_OVERRIDES.get((study_name, study_species))
-    if override:
-        return override
-    if study_name in available_study_ids:
-        return study_name
-    matches = [
-        study_id
-        for study_id in available_study_ids
-        if study_id.startswith(study_name)
-    ]
-    if len(matches) == 1:
-        return matches[0]
-    species_suffix = study_species.replace(" ", "_")
-    species_matches = [
-        study_id for study_id in matches if species_suffix in study_id
-    ]
-    return species_matches[0] if len(species_matches) == 1 else None
 
 
 def _group_lookup(traits_csv: Path) -> dict[str, str]:
@@ -209,7 +159,7 @@ def _panel(group: str, distance_bin: str) -> str | None:
 
 
 def build_study_groups(
-    studies_csv: Path,
+    citations_csv: Path,
     traits_csv: Path,
     *,
     release: str | None = None,
@@ -222,19 +172,12 @@ def build_study_groups(
     }
     group_lookup = _group_lookup(traits_csv)
     rows: list[dict[str, object]] = []
-    with studies_csv.open(newline="") as handle:
+    with citations_csv.open(newline="") as handle:
         for roster_row in csv.DictReader(handle):
-            study_name = str(roster_row["study_name"]).strip()
-            study_species = str(roster_row["study_species"]).strip()
-            if not study_name or not study_species:
-                continue
-            study_id = _resolve_study_id(
-                study_name,
-                study_species,
-                available_study_ids,
-            )
+            study_id = roster_row["study_id"].strip()
+            study_species = roster_row["species"].strip()
             detail_group = DETAIL_GROUP_OVERRIDES.get(
-                (study_name, study_species),
+                study_id,
                 group_lookup.get(study_species),
             )
             group = _high_level_group(detail_group)
@@ -449,7 +392,7 @@ def aggregate_plot_results(
 
 
 def load_or_build_plot_data(
-    studies_csv: Path,
+    citations_csv: Path,
     traits_csv: Path,
     cache_path: Path,
     refresh_cache: bool,
@@ -466,7 +409,7 @@ def load_or_build_plot_data(
             print(f"Loaded cached plot data from {cache_path}")
             return cached["aggregate"], cached["individual_counts"]
 
-    study_groups = build_study_groups(studies_csv, traits_csv, **selection)
+    study_groups = build_study_groups(citations_csv, traits_csv, **selection)
     raw_results = load_plot_results(data_selection=selection)
     aggregate = aggregate_plot_results(raw_results, study_groups)
     individual_counts = count_plot_individuals(
@@ -714,7 +657,7 @@ def parse_args() -> argparse.Namespace:
         description="Plot study-normalized energy scores by species and movement group."
     )
     add_data_arguments(parser)
-    parser.add_argument("--studies-csv", type=Path, default=DEFAULT_STUDIES_CSV)
+    parser.add_argument("--citations-csv", type=Path, default=DEFAULT_CITATIONS_CSV)
     parser.add_argument("--traits-csv", type=Path, default=DEFAULT_TRAITS_CSV)
     parser.add_argument("--output-stem", type=Path, default=DEFAULT_OUTPUT_STEM)
     parser.add_argument(
@@ -729,7 +672,7 @@ def main() -> int:
     warnings.filterwarnings("ignore", category=pd.errors.DtypeWarning)
     args = parse_args()
     aggregate, individual_counts = load_or_build_plot_data(
-        args.studies_csv,
+        args.citations_csv,
         args.traits_csv,
         args.output_stem.with_suffix(".cache.pkl"),
         args.refresh_cache,

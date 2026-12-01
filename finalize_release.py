@@ -46,6 +46,7 @@ def finalize_release(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True)
     (output_dir / "files").mkdir()
+    (output_dir / "points").mkdir()
     definition.update(release=final_version, status="final")
     shared_sources = {
         name: draft_dir / source["path"]
@@ -87,7 +88,7 @@ def finalize_release(
             trajectories.writestr(member, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
             files["manifest.json"] = (f"{final_version}/trajectories.zip", member)
 
-            points_archive = f"{study}-points.zip"
+            points_archive = f"points/{study}.zip"
             with zipfile.ZipFile(output_dir / points_archive, "w", zipfile.ZIP_STORED) as points:
                 for record in preparation.values():
                     if record["status"] != "available":
@@ -147,7 +148,7 @@ def finalize_release(
                     for info in rasters.infolist():
                         path = PurePosixPath(info.filename)
                         parts = path.parts
-                        if info.is_dir() or len(parts) < 4 or parts[:2] != (study, "rasters"):
+                        if info.is_dir() or len(parts) < 4 or parts[1] != "rasters":
                             continue
                         if parts[2] not in hashes:
                             continue

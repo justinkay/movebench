@@ -34,10 +34,10 @@ with 12-hour movement steps and two environmental layers: vegetation greenness
 export MOVEBENCH_DATA_ROOT="$PWD/movebench-data"
 
 movebench download points --release 1.0.0 \
-  --studies Accio_967b7813_raw_merged --timescales 12h --layers ndvi dem
+  --studies acacio_967b7813 --timescales 12h --layers ndvi dem
 
 movebench download rasters --release 1.0.0 \
-  --studies Accio_967b7813_raw_merged --timescales 12h --layers ndvi dem
+  --studies acacio_967b7813 --timescales 12h --layers ndvi dem
 ```
 
 Point data contain environmental values at observed and candidate locations for
@@ -51,7 +51,7 @@ steps, and release settings. You do not need to extract point features yourself.
 EXPERIMENT = {
     "name": "quickstart",
     "release": "1.0.0",
-    "studies": ["Accio_967b7813_raw_merged"],
+    "studies": ["acacio_967b7813"],
     "timescales": ["12h"],
     "covariate_sets": ["lite"],
     "methods": ["baseline_nomove", "issf_linear"],
@@ -73,7 +73,7 @@ reads. Run this from the repository, then add `"deepssf"` to the experiment's
 `methods` list:
 
 ```bash
-movebench pack --release 1.0.0 --studies Accio_967b7813_raw_merged \
+movebench pack --release 1.0.0 --studies acacio_967b7813 \
   --timescales 12h --layers-config configs/layers/lite_12h_12h.yaml
 ```
 
@@ -93,7 +93,7 @@ With `MOVEBENCH_DATA_ROOT` still set, load the downloaded point data like this:
 ```python
 from movebench import Study
 
-study = Study("Accio_967b7813_raw_merged", release="1.0.0")
+study = Study("acacio_967b7813", release="1.0.0")
 dataset = study.issf_dataset(
     timescale="12h", split="train", subset_env_layers=["landsat_ndvi", "dem"],
 )
@@ -330,12 +330,12 @@ There are two small examples you can copy:
 - [origin_method.py](examples/origin_method.py) predicts that the animal stays where it is. It needs no training and shows the simplest prediction format.
 - [candidate_method.py](examples/candidate_method.py) trains a linear model to score possible next locations. It shows how to load training data, save and load a trained model, and predict over a grid of locations. Training is limited to two batches to keep the example short.
 
-If you have prepared the 12-hour point features, normalization statistics, and AlphaEarth rasters for Accio, run both examples from the repository directory:
+If you have prepared the 12-hour point features, normalization statistics, and AlphaEarth rasters for Acácio, run both examples from the repository directory:
 
 ```bash
 python -m movebench.cli.main bench run examples/methods_experiment.py \
   --release 1.0.0 \
-  --studies Accio_967b7813_raw_merged
+  --studies acacio_967b7813
 ```
 
 These examples live outside `experiments/`, so they are not included in the regular benchmark. The example experiment adds its methods when you load it. For your own method, put the class in `movebench/models/` and add its entry to `METHODS` in `bench/config.py`. That also makes the method available to separately launched Slurm jobs.

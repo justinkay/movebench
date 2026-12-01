@@ -143,10 +143,10 @@ class FinalizeReleaseTest(unittest.TestCase):
                     "tiles/dem/index.json", "tiles/dem/tile_000.tif",
                     "tiles/annual/index_2020.json", "tiles/annual/tile_000_2020.tif",
                 ):
-                    member = f"land/rasters/rasters-{interval}/{filename}"
+                    member = f"old-land/rasters/rasters-{interval}/{filename}"
                     content = b"original raster data" if filename.endswith(".tif") else b"{}"
                     archive.writestr(member, content)
-                    self.raster_members[member.removeprefix("land/")] = member
+                    self.raster_members[member.removeprefix("old-land/")] = member
                 archive.writestr(f"land/rasters/rasters-{interval}/download_reports/old.json", "old")
                 archive.writestr(f"land/rasters/rasters-{interval}/cache/scratch.tif", "old")
             for member in (
@@ -213,7 +213,7 @@ class FinalizeReleaseTest(unittest.TestCase):
                                  (self.draft / "studies" / study / "trajectories.csv").read_bytes())
                 packaged = json.loads(archive.read(f"studies/{study}/manifest.json"))
                 self.assertEqual(packaged["created_at"], "from staging")
-        with zipfile.ZipFile(self.output / "land-points.zip") as archive:
+        with zipfile.ZipFile(self.output / "points/land.zip") as archive:
             expected = {
                 f"land/points/{split}/rasters-{interval}/sampler/{filename}"
                 for split in ("train", "test_temporal")
@@ -251,7 +251,7 @@ class FinalizeReleaseTest(unittest.TestCase):
                     self.assertEqual(packaged, original)
                 else:
                     self.assertEqual(archive.read(member), source.read_bytes())
-        with zipfile.ZipFile(self.output / "raw-only-points.zip") as archive:
+        with zipfile.ZipFile(self.output / "points/raw-only.zip") as archive:
             self.assertEqual(archive.namelist(), [])
         with zipfile.ZipFile(self.output / "shared.zip") as archive:
             self.assertEqual(set(archive.namelist()), {
@@ -260,7 +260,7 @@ class FinalizeReleaseTest(unittest.TestCase):
             })
             for member in archive.namelist():
                 self.assertEqual(archive.read(member), (self.root / "shared-sources" / member).read_bytes())
-        for path in self.output.glob("*.zip"):
+        for path in self.output.rglob("*.zip"):
             with zipfile.ZipFile(path) as archive:
                 self.assertTrue(all(info.compress_type == zipfile.ZIP_STORED for info in archive.infolist()))
                 self.assertIsNone(archive.testzip())
@@ -289,10 +289,10 @@ class FinalizeReleaseTest(unittest.TestCase):
             self.assertEqual(all_rows["land"][name]["member"], f"studies/land/{name}")
         self.assertEqual({path for path in all_rows["land"] if path.startswith("rasters/")}, set(self.raster_members))
         self.assertEqual(set(all_rows["raw-only"]), {"trajectories.csv", "manifest.json"})
-        with zipfile.ZipFile(self.output / "land-points.zip") as archive:
+        with zipfile.ZipFile(self.output / "points/land.zip") as archive:
             self.assertEqual(
                 {row["member"] for row in all_rows["land"].values()
-                 if row["archive"] == "1.0.0/land-points.zip"},
+                 if row["archive"] == "1.0.0/points/land.zip"},
                 set(archive.namelist()),
             )
         self.assertEqual(len(all_rows["shared"]), 4)
@@ -304,7 +304,7 @@ class FinalizeReleaseTest(unittest.TestCase):
         self.definition["splits"] = ["test_temporal"]
         (self.draft / "release.yaml").write_text(yaml.safe_dump(self.definition))
         finalize_release(**self.options)
-        with zipfile.ZipFile(self.output / "land-points.zip") as archive:
+        with zipfile.ZipFile(self.output / "points/land.zip") as archive:
             names = archive.namelist()
             self.assertTrue(any("points/test_temporal/" in name for name in names))
             self.assertEqual([name for name in names if "/train/" in name],
