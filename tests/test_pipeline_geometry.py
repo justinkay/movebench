@@ -6,7 +6,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from movebench.bench.evaluation.runner import _grid_coordinates, _truth_xy_m_for_step
+from movebench.evaluation import _grid_coordinates, _truth_xy_m_for_step
 from movebench.datasets.deepssf_wds_cache import read_deepssf_wds_manifest
 from movebench.datasets.moveformer import _set_local_movement_vectors
 from movebench.geometry import (

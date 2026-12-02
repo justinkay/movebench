@@ -11,20 +11,12 @@ import yaml
 from torch.utils.data import RandomSampler, SequentialSampler
 
 from movebench import Study
-from movebench.bench.evaluation.runner import _truth_xy_m_for_step
 from movebench.datasets import steps
-from movebench.datasets.points import _step_context
 from movebench.datasets.types import DataSplit, StepInputs
+from movebench.evaluation import _truth_xy_m_for_step
 from movebench.geometry import DEFAULT_OUTPUT_HW, LOCAL_GEOMETRY, grid_pixel_size_m
 from movebench.layers import REGISTRY
-from movebench.trajectories import (
-    INDIVIDUAL_COL,
-    arrival_bearing_rad,
-    bearing_rad,
-    geodesic_distance_m,
-    load_step_rows,
-    load_trajectories_csv,
-)
+from movebench.trajectories import INDIVIDUAL_COL, load_step_rows
 import test_prepared_steps as prepared_steps
 
 
@@ -102,8 +94,6 @@ class PublicStepLoaderTest(unittest.TestCase):
                     for row in expected.itertuples(index=False)
                 ])
                 torch.testing.assert_close(batch["truth_xy_m"], truth, rtol=0, atol=0)
-                np.testing.assert_allclose(batch["prev_step_length_m"], 111.31949079327357, rtol=0, atol=1e-9)
-                np.testing.assert_allclose(batch["prev_step_dt_s"], 3600.000000001, rtol=0, atol=0)
         self.assertEqual(before, {path: path.read_bytes() for path in self.release_dir.rglob("*") if path.is_file()})
 
     def test_shuffle_defaults_and_overrides_preserve_whole_steps(self):
@@ -200,59 +190,23 @@ class PublicStepLoaderTest(unittest.TestCase):
                 self.study.step_loader("1h")
         self.assertEqual(grid_pixel_size_m(output_hw=(2, 2), buffer_m=100), 200)
 
-    def test_invalid_outlier_timestamp_does_not_add_baseline_validation(self):
-        rows = self.fixture.steps
-        shared = {
-            "point_id_start": torch.tensor(rows.point_id_start.to_numpy()),
-            "candidate_lon": torch.tensor(rows.end_lon.to_numpy(), dtype=torch.float32)[:, None],
-            "candidate_lat": torch.tensor(rows.end_lat.to_numpy(), dtype=torch.float32)[:, None],
-            "turn_angle_rad": torch.tensor(rows.turn_angle_rad.to_numpy(), dtype=torch.float32)[:, None],
-        }
-        path = self.study.trajectories_path
-        expected = _step_context(shared, path)
-        expected_fields = steps.prepare_step_fields(rows, path)
-        raw = pd.read_csv(path)
-        raw["manually-marked-outlier"] = False
-        for timestamp, is_predecessor in (
-            ("not-a-timestamp", False),
-            ("2020-01-01 00:59:invalid", True),
-        ):
-            with self.subTest(timestamp=timestamp):
-                outlier = {
-                    **raw.iloc[0].to_dict(), "point_id": 999, "timestamp": timestamp,
-                    "location-long": 0.0005, "manually-marked-outlier": True,
-                }
-                pd.concat([raw, pd.DataFrame([outlier])], ignore_index=True).to_csv(path, index=False)
-                self.assertNotIn(999, load_trajectories_csv(path).point_id.tolist())
-                context = _step_context(shared, path)
-                lengths = expected["prev_step_length_m"].clone()
-                if is_predecessor:
-                    # The legacy predecessor rule includes outlier coordinates, but
-                    # baselines do not need to parse their timestamp to use them.
-                    lengths[0] = float(geodesic_distance_m(0., 0.0005, 0., 0.001))
-                torch.testing.assert_close(context["prev_step_length_m"], lengths, rtol=0, atol=0)
-                for field in ("point_id_start", "start_bearing_rad"):
-                    torch.testing.assert_close(context[field], expected[field], rtol=0, atol=0)
-                if not is_predecessor:
-                    fields = steps.prepare_step_fields(rows, path)
-                    for field, value in fields.items():
-                        if isinstance(value, list):
-                            self.assertEqual(value, expected_fields[field])
-                        else:
-                            torch.testing.assert_close(value, expected_fields[field], rtol=0, atol=0)
+    def test_released_batches_do_not_reread_raw_trajectories(self):
+        dataset = self.study.step_loader("1h", split="test_temporal").dataset
+        expected = dataset.load_batch(range(len(dataset)))
+        self.study.trajectories_path.unlink()
+        dataset = self.study.step_loader("1h", split="test_temporal").dataset
+        batch = dataset.load_batch(range(len(dataset)))
+        self.assertEqual(batch.keys(), expected.keys())
+        for field, value in batch.items():
+            if isinstance(value, list):
+                self.assertEqual(value, expected[field])
+            else:
+                torch.testing.assert_close(value, expected[field], rtol=0, atol=0)
 
-    def test_incoming_context_keeps_precision_and_crosses_gaps_splits_and_outliers(self):
+    def test_step_fields_preserve_saved_bearings_identifiers_and_timestamps(self):
         ids = np.array([11, 22, 33, 44], dtype=np.int64) + 2**53
         times = pd.Timestamp("2020-01-01T00:00:00.123456789Z") + pd.to_timedelta([0, 1, 12, 13], unit="h")
-        raw = pd.DataFrame({
-            "point_id": ids, "timestamp": times, INDIVIDUAL_COL: "007",
-            "location-long": [-70., -69.999, -69.997, -69.996],
-            "location-lat": [75., 75.0002, 75.0004, 75.0006],
-            "set": ["train", "train", "test_temporal", "test_temporal"],
-            "manually-marked-outlier": [False, True, False, False],
-        })
-        raw.iloc[[3, 1, 0, 2]].to_csv(self.fixture.raw_path, index=False)
-        bearing = float(arrival_bearing_rad(75.0002, -69.999, 75.0004, -69.997))
+        bearing = 0.12345678901234567
         rows = pd.DataFrame({
             "point_id_start": ids[[2, 0]], "point_id_end": ids[[3, 1]],
             "timestamp": times[[2, 0]], "timestamp_end": times[[3, 1]],
@@ -260,27 +214,14 @@ class PublicStepLoaderTest(unittest.TestCase):
             "end_lon": [-69.996, -69.999], "end_lat": [75.0006, 75.0002],
             "start_bearing": [bearing, float("nan")], INDIVIDUAL_COL: "007",
         })
-        fields = steps.prepare_step_fields(rows, self.fixture.raw_path)
+        fields = steps.prepare_step_fields(rows)
         self.assertEqual(fields["point_id_start"].tolist(), ids[[2, 0]].tolist())
+        self.assertEqual(fields["point_id_end"].tolist(), ids[[3, 1]].tolist())
         self.assertEqual(fields["timestamp_ns"].tolist(), times[[2, 0]].asi8.tolist())
+        self.assertEqual(fields["timestamp_end_ns"].tolist(), times[[3, 1]].asi8.tolist())
         self.assertEqual(fields["individual_id"], ["007", "007"])
-        self.assertEqual(fields["prev_step_dt_s"][0], 11 * 3600)
-        self.assertTrue(torch.isnan(fields["prev_step_dt_s"][1]))
-        self.assertEqual(fields["prev_step_length_m"][0], float(geodesic_distance_m(75.0002, -69.999, 75.0004, -69.997)))
         self.assertEqual(fields["start_bearing_rad"][0], bearing)
-        headings = bearing_rad(rows.start_lat, rows.start_lon, rows.end_lat, rows.end_lon)
-        turns = (headings - rows.start_bearing.to_numpy() + np.pi) % (2 * np.pi) - np.pi
-        shared = {
-            "point_id_start": fields["point_id_start"],
-            "candidate_lon": fields["end_lonlat"][:, :1].float(),
-            "candidate_lat": fields["end_lonlat"][:, 1:].float(),
-            "turn_angle_rad": torch.tensor(turns, dtype=torch.float32)[:, None],
-        }
-        context = _step_context(shared, self.fixture.raw_path)
-        torch.testing.assert_close(fields["prev_step_length_m"].float(), context["prev_step_length_m"], rtol=0, atol=0, equal_nan=True)
-        # The new batch uses the saved bearing; the old baseline still reconstructs it
-        # from rounded point-store coordinates and turns.
-        self.assertGreater(abs(float(context["start_bearing_rad"][0]) - bearing), 1e-4)
+        self.assertTrue(torch.isnan(fields["start_bearing_rad"][1]))
 
 
 if __name__ == "__main__":

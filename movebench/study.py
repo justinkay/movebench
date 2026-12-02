@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from movebench import paths
+from movebench import evaluation, paths
 from movebench.datasets import rasters, step_candidates, steps
 from movebench.features.config import SamplerConfig, load_sampler_config
 from movebench.geometry import DEFAULT_OUTPUT_HW
@@ -17,6 +17,7 @@ from movebench.trajectories import (
     SET_COL,
     canonicalize_split_key,
     fit_interval_step_support,
+    load_step_rows,
     load_trajectories_csv,
     select_raster_download_rows,
 )
@@ -476,21 +477,7 @@ class Study:
             skip_existing=skip_existing,
         )
 
-    def step_loader(
-        self,
-        timescale: str,
-        *,
-        split: str = "train",
-        batch_size: int = 256,
-        shuffle: bool | None = None,
-        num_workers: int = 0,
-    ):
-        """Load forecast steps and incoming movement without environmental data.
-
-        Released studies use their saved steps. Unversioned studies select within
-        the requested split. By default, only training steps are shuffled.
-        """
-        split = canonicalize_split_key(split)
+    def _step_settings(self, timescale: str) -> tuple[LayerPlan, tuple[int, int]]:
         output_hw = DEFAULT_OUTPUT_HW
         if self.release is not None:
             preparation = json.loads(self.manifest_path.read_text())["preparation"][
@@ -505,7 +492,40 @@ class Study:
             output_hw = tuple(
                 definition["timescales"][timescale].get("output_hw", DEFAULT_OUTPUT_HW)
             )
-        plan = self.layer_plan(timescale=timescale)
+        return self.layer_plan(timescale=timescale), output_hw
+
+    def evaluate(self, predictions: dict[str, object], *, timescale: str, split: str):
+        """Return per-step energy scores and summary metrics without writing files."""
+        split = canonicalize_split_key(split)
+        plan, output_hw = self._step_settings(timescale)
+        rows, support = load_step_rows(
+            study_dir=self.study_dir,
+            trajectories_path=self.trajectories_path,
+            split=split,
+            step_spec=plan.step_spec,
+            prepared_timescale=timescale if self.release is not None else None,
+        )
+        return evaluation.evaluate(
+            predictions, steps=rows, split=split, output_hw=output_hw,
+            support_buffer_m=support.max_step_length_m,
+        )
+
+    def step_loader(
+        self,
+        timescale: str,
+        *,
+        split: str = "train",
+        batch_size: int = 256,
+        shuffle: bool | None = None,
+        num_workers: int = 0,
+    ):
+        """Load forecast starts and observed endpoints without environmental data.
+
+        Released studies use their saved steps. Unversioned studies select within
+        the requested split. By default, only training steps are shuffled.
+        """
+        split = canonicalize_split_key(split)
+        plan, output_hw = self._step_settings(timescale)
         dataset = steps.StepDataset(
             study_dir=self.study_dir,
             trajectories_path=self.trajectories_path,

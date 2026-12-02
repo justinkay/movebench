@@ -10,6 +10,7 @@ import torch
 from torch.utils.data import Dataset, default_collate
 
 from examples import candidate_method, origin_method
+from movebench import evaluation as scoring
 from movebench.bench import artifacts, config, planning, report, results, run, run_state
 from movebench.bench.evaluation import runner as evaluation
 from movebench.datasets.step_candidates import StepCandidateDataset
@@ -65,12 +66,16 @@ class ContributedMethodsTest(unittest.TestCase):
                 "point_stores": {"train": {"manifest": self.manifest}},
             }, (3, 3))
         ))
-        self.enterContext(patch.object(evaluation, "_selected_splits_for_split", return_value=None))
-        self.enterContext(patch.object(evaluation, "_support_rows_for_split", return_value=([
+        self.enterContext(patch.object(evaluation, "_evaluation_inputs", side_effect=
+            lambda *, run_payload, split_key: {
+                "steps": None, "split": split_key, "output_hw": (3, 3), "support_buffer_m": 3.,
+            }
+        ))
+        self.enterContext(patch.object(scoring, "_support_rows", return_value=[
             {"point_id_start": point, "step_index": index, "in_support": True,
              "truth_xy_m": torch.zeros(2, dtype=torch.float64)}
             for index, point in enumerate((10, 20))
-        ], 3.)))
+        ]))
 
     def execute(self, method):
         self.experiment["methods"] = [method]
@@ -85,9 +90,7 @@ class ContributedMethodsTest(unittest.TestCase):
         return payload, summary, frame
 
     def test_origin_example_plans_scores_loads_and_renders_without_core_edits(self):
-        with patch.object(origin_method, "point_context", return_value={
-            "point_id_start": torch.tensor([20, 10]), "start_bearing_rad": torch.ones(2),
-        }):
+        with patch.object(origin_method, "load_point_ids", return_value=torch.tensor([20, 10])):
             payload, summary, frame = self.execute("example_origin")
         self.assertEqual(summary["train_steps"], 0)
         self.assertEqual(frame["energy_score"].tolist(), [0.])

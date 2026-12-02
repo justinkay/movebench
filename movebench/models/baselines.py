@@ -5,8 +5,8 @@ from __future__ import annotations
 import torch
 
 import movebench.ssf_grid as ssf_grid
+from movebench.datasets.points import load_point_ids, training_sampler
 from movebench.datasets.rasters import grid_dataset
-from movebench.datasets.points import point_context, training_sampler
 from movebench.geometry import LOCAL_GEOMETRY
 
 
@@ -20,34 +20,14 @@ class NoMove:
         return self
 
     def predict(self, data):
-        ctx = point_context(data)
-        zeros = torch.zeros_like(ctx["start_bearing_rad"])
+        point_ids = load_point_ids(data)
+        zeros = torch.zeros_like(point_ids, dtype=torch.float32)
         return {
             "prediction_kind": "deterministic",
             "geometry": LOCAL_GEOMETRY,
-            "point_id_start": ctx["point_id_start"],
+            "point_id_start": point_ids,
             "dx_m": zeros,
             "dy_m": zeros,
-        }
-
-
-class ConstantVelocity:
-    def __init__(self, *, model_config, hparams, seed):
-        self.model_config = dict(model_config)
-        self.hparams = dict(hparams)
-        self.seed = int(seed)
-
-    def fit(self, train, validation, *, work_dir, restore_from=None):
-        return self
-
-    def predict(self, data):
-        ctx = point_context(data)
-        return {
-            "prediction_kind": "deterministic",
-            "geometry": LOCAL_GEOMETRY,
-            "point_id_start": ctx["point_id_start"],
-            "dx_m": ctx["prev_step_length_m"] * torch.sin(ctx["start_bearing_rad"]),
-            "dy_m": ctx["prev_step_length_m"] * torch.cos(ctx["start_bearing_rad"]),
         }
 
 

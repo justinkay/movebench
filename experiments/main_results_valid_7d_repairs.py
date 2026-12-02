@@ -19,7 +19,6 @@ EXPERIMENT = {
     "covariate_sets": ["alphaearth_only"],
     "methods": [
         "baseline_nomove",
-        "baseline_constvel",
         "baseline_randomwalk",
         "issf_linear",
         "issf_mlp",

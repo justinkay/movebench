@@ -12,6 +12,7 @@ import torch
 import yaml
 
 from movebench.bench import artifacts, config
+from movebench import evaluation as scoring, trajectories
 from movebench.bench.evaluation import runner as evaluation
 from movebench.datasets import deepssf_gpu, points
 from movebench.datasets.rasters import StepRasterDataset
@@ -220,7 +221,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
         self.addCleanup(artifacts._train_step_count.cache_clear)
         for target in ("fit_interval_step_support", "select_step_starts_with_support"):
             self.enterContext(patch.object(artifacts, target, side_effect=AssertionError(target)))
-            self.enterContext(patch.object(evaluation, target, side_effect=AssertionError(target)))
+            self.enterContext(patch.object(trajectories, target, side_effect=AssertionError(target)))
         source = self.study.study_dir.parent.parent
         selections = [
             (self.data_root, "1.0.0", self.steps),
@@ -244,21 +245,21 @@ class ReleaseDatasetsTest(unittest.TestCase):
             with self.subTest(**selection):
                 self.assertEqual(artifacts._train_step_count("fixture", "1h", **selection),
                                  int((expected["set"] == "train").sum()))
-                rows, buffer = evaluation._support_rows_for_split(
-                    study_id="fixture", timescale_key="1h", split_key="test_temporal", **selection
+                payload = {"study_id": "fixture", "timescale": "1h", "geometry": scoring.LOCAL_GEOMETRY, **selection}
+                inputs = evaluation._evaluation_inputs(run_payload=payload, split_key="test_temporal")
+                rows = scoring._support_rows(
+                    inputs["steps"], output_hw=inputs["output_hw"], buffer_m=inputs["support_buffer_m"]
                 )
                 answers = expected[expected["set"] == "test_temporal"]
                 self.assertEqual([row["point_id_start"] for row in rows], answers["point_id_start"].tolist())
-                self.assertEqual(buffer, self.support.max_step_length_m)
+                self.assertEqual(inputs["support_buffer_m"], self.support.max_step_length_m)
                 for row, answer in zip(rows, answers.itertuples(index=False)):
-                    torch.testing.assert_close(row["truth_xy_m"], evaluation._truth_xy_m_for_step(
+                    torch.testing.assert_close(row["truth_xy_m"], scoring._truth_xy_m_for_step(
                         answer.start_lon, answer.start_lat, answer.end_lon, answer.end_lat
                     ))
                 (directory / "studies/fixture/steps-1h.csv").unlink()
                 with self.assertRaises(FileNotFoundError):
-                    evaluation._support_rows_for_split(
-                        study_id="fixture", timescale_key="1h", split_key="test_temporal", **selection
-                    )
+                    evaluation._evaluation_inputs(run_payload=payload, split_key="test_temporal")
 
 
 if __name__ == "__main__":

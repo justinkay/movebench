@@ -89,6 +89,13 @@ sharing.assert_not_called()
              "movebench.datasets.deepssf_wds_cache", "ee"],
         )
 
+    def test_public_evaluation_does_not_import_study_or_benchmark_execution(self):
+        self._check_imports(
+            ["movebench.evaluation"],
+            ["movebench.study", "movebench.bench.config", "movebench.bench.run",
+             "movebench.bench.evaluation.runner", "movebench.features.points"],
+        )
+
     def test_execution_and_reporting_import_in_either_order(self):
         modules = [
             "movebench.bench.results",
@@ -96,6 +103,7 @@ sharing.assert_not_called()
             "movebench.bench.report",
             "movebench.bench.summary",
             "movebench.bench.evaluation.runner",
+            "movebench.evaluation",
             "movebench.datasets.rasters",
             "movebench.datasets.step_candidates",
             "movebench.datasets.moveformer",

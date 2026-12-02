@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import torch
 
+from movebench import evaluation as scoring
 from movebench.bench import artifacts, config, planning, run, run_state
 from movebench.bench.evaluation import runner as evaluation
 from movebench.geometry import LOCAL_GEOMETRY
@@ -42,11 +43,15 @@ class SharedWorkflowTest(unittest.TestCase):
             artifacts, "_resolve_point_artifacts",
             side_effect=lambda payload, **kwargs: artifacts._resolved_splits(payload, {}, (3, 3)),
         ))
-        self.enterContext(patch.object(evaluation, "_selected_splits_for_split", return_value=None))
-        self.enterContext(patch.object(evaluation, "_support_rows_for_split", return_value=([
+        self.enterContext(patch.object(evaluation, "_evaluation_inputs", side_effect=
+            lambda *, run_payload, split_key: {
+                "steps": None, "split": split_key, "output_hw": (3, 3), "support_buffer_m": 3.,
+            }
+        ))
+        self.enterContext(patch.object(scoring, "_support_rows", return_value=[
             {"point_id_start": 10, "step_index": 0, "in_support": True,
              "truth_xy_m": torch.zeros(2, dtype=torch.float64)},
-        ], 3.)))
+        ]))
         self.events = []
         self.enterContext(patch.object(run, "_load_implementation", side_effect=self.implementation))
         self.experiments = {}

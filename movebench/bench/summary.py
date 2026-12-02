@@ -46,7 +46,6 @@ EXPERIMENT_ORDER = [
 TIMESCALE_ORDER = ["1h", "12h", "1d", "7d"]
 METHOD_ORDER = [
     "baseline_nomove",
-    "baseline_constvel",
     "baseline_randomwalk",
     "issf_linear",
     "issf_mlp",

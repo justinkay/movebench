@@ -4,6 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import numpy as np
 import torch
 
 from movebench.bench import run
@@ -14,7 +15,7 @@ from movebench.models import baselines, deepssf, moveformer, ssf
 class MethodInterfaceTest(unittest.TestCase):
     def test_constructors_only_remember_settings(self):
         constructors = (
-            baselines.NoMove, baselines.ConstantVelocity, baselines.RandomWalk,
+            baselines.NoMove, baselines.RandomWalk,
             ssf.linear_method, ssf.mlp_method, deepssf.DeepSSFMethod,
             moveformer.MoveFormerMethod, moveformer.SharedMoveFormerTrainer,
             moveformer.SharedMoveFormerScorer,
@@ -40,6 +41,29 @@ class MethodInterfaceTest(unittest.TestCase):
             torch.testing.assert_close(torch.random.get_rng_state(), state)
         for operation in (sampler, candidates, rasters, sequences, cuda):
             operation.assert_not_called()
+
+    def test_no_move_needs_only_point_ids_and_preserves_order_and_precision(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for ids in ([2**53 + 20, 2**53 + 10], []):
+                with self.subTest(ids=ids):
+                    shared = np.zeros(len(ids), dtype=[("point_id_start", "i8")])
+                    shared["point_id_start"] = ids
+                    np.save(root / "shared.npy", shared)
+                    manifest = SimpleNamespace(n_rows=len(ids), shared={"path": "shared.npy"})
+                    data = DataSplit("test_temporal", {}, {"point_stores": {
+                        "test_temporal": {"store_dir": root, "manifest": manifest},
+                    }})
+                    prediction = baselines.NoMove(model_config={}, hparams={}, seed=0).predict(data)
+                    torch.testing.assert_close(
+                        prediction["point_id_start"], torch.tensor(ids, dtype=torch.int64),
+                        rtol=0, atol=0,
+                    )
+                    for field in ("dx_m", "dy_m"):
+                        torch.testing.assert_close(
+                            prediction[field], torch.zeros(len(ids), dtype=torch.float32),
+                            rtol=0, atol=0,
+                        )
 
     def test_random_walk_prepares_distribution_once_for_multiple_predictions(self):
         data = DataSplit("train", {}, {"plan": object(), "point_stores": {
@@ -128,16 +152,19 @@ class MethodInterfaceTest(unittest.TestCase):
                       "scores": torch.zeros(1, 2, 2)}
         method = Mock()
         method.predict.return_value = prediction
-        with tempfile.TemporaryDirectory() as directory:
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(run.evaluation_runner, "_evaluation_inputs", return_value={}),
+        ):
             kwargs = dict(run_payload={}, run_dir=Path(directory))
-            with patch.object(run.evaluation_runner, "_score_split", return_value=([], {})) as score:
+            with patch.object(run.evaluation, "evaluate", return_value=([], {})) as score:
                 run._predict_and_score(method, validation, **kwargs)
                 run._predict_and_score(method, validation, **kwargs)
                 self.assertEqual(score.call_count, 2)
             path = Path(directory) / "predictions/test_temporal.pt"
             torch.testing.assert_close(torch.load(path)["scores"], prediction["scores"])
             method.predict.assert_called_once_with(validation)
-            with patch.object(run.evaluation_runner, "_score_split", side_effect=ValueError("invalid")):
+            with patch.object(run.evaluation, "evaluate", side_effect=ValueError("invalid")):
                 with self.assertRaisesRegex(ValueError, "invalid"):
                     run._predict_and_score(method, validation, **kwargs)
             self.assertEqual(method.predict.call_count, 2)

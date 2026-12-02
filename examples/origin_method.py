@@ -2,7 +2,7 @@
 
 import torch
 
-from movebench.datasets.points import point_context
+from movebench.datasets.points import load_point_ids
 
 
 class OriginMethod:
@@ -13,12 +13,12 @@ class OriginMethod:
         return self
 
     def predict(self, data):
-        context = point_context(data)
-        zeros = torch.zeros_like(context["start_bearing_rad"])
+        point_ids = load_point_ids(data)
+        zeros = torch.zeros_like(point_ids, dtype=torch.float32)
         return {
             "prediction_kind": "deterministic",
             "geometry": data.metadata["geometry"],
-            "point_id_start": context["point_id_start"],
+            "point_id_start": point_ids,
             "dx_m": zeros,
             "dy_m": zeros,
         }

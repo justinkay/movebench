@@ -431,7 +431,7 @@ Each object tells you which split it describes (`split_key`), the study and envi
 
 | What you need | Helper |
 | --- | --- |
-| Observation IDs and the animal's previous movement | `points.point_context(data)` |
+| Observation IDs in point-store order | `points.load_point_ids(data)` |
 | Movement steps from the training data | `points.training_steps(train)` |
 | Features at possible next locations, including the observed location | `step_candidates.step_candidate_dataset(data)` and `step_candidate_loader(...)` |
 | Environmental features on a grid around each observation | `rasters.grid_dataset(data, ...)` |

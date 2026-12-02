@@ -12,6 +12,7 @@ import movebench.bench.config as bench_config
 import movebench.bench.evaluation.runner as evaluation_runner
 import movebench.bench.planning as bench_planning
 import movebench.bench.run_state as bench_run_state
+from movebench import evaluation
 from movebench.training import RestorationReference, seed_everything
 
 
@@ -32,10 +33,9 @@ def _predict_and_score(method, data, *, run_payload, run_dir):
     if pred_path.exists():
         try:
             payload = dict(torch.load(pred_path, map_location="cpu"))
-            scored = evaluation_runner._score_split(
-                split_key=split_key,
-                pred_artifact=payload,
-                run_payload=run_payload,
+            scored = evaluation.evaluate(
+                payload,
+                **evaluation_runner._evaluation_inputs(run_payload=run_payload, split_key=split_key),
             )
         except Exception:
             payload = None
@@ -45,10 +45,9 @@ def _predict_and_score(method, data, *, run_payload, run_dir):
         if pred_path.is_symlink():
             pred_path.unlink()
         torch.save(payload, pred_path)
-        scored = evaluation_runner._score_split(
-            split_key=split_key,
-            pred_artifact=payload,
-            run_payload=run_payload,
+        scored = evaluation.evaluate(
+            payload,
+            **evaluation_runner._evaluation_inputs(run_payload=run_payload, split_key=split_key),
         )
     evaluation_runner._write_split_metrics(run_dir, split_key, *scored)
 

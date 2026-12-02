@@ -127,7 +127,7 @@ class ReleaseFiguresTest(unittest.TestCase):
                 point_ids = [1, 2, 3, 4, 5] if timescale == "1h" else [1, 2, 3, 4, 5, 6]
                 if study == "other":
                     point_ids = [1, 2, 4, 5]
-                for method in ("baseline_nomove", "baseline_constvel", "issf_linear", "issf_mlp"):
+                for method in ("baseline_nomove", "issf_linear", "issf_mlp"):
                     selected = point_ids if method.startswith("baseline_") else [i for i in point_ids if i != 5]
                     scores = [baseline[i] if method == "baseline_nomove" else 1.2345678901234567 for i in selected]
                     run_key = f"{study}-{timescale}-{method}"

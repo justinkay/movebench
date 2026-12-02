@@ -24,7 +24,6 @@ METHOD_ORDER = list(bench_config.METHODS.keys())
 COVARIATE_ORDER = list(COVARIATE_SETS.keys())
 METHOD_COLORS = {
     "baseline_nomove": "#6a4c93",
-    "baseline_constvel": "#1982c4",
     "baseline_randomwalk": "#4f772d",
     "issf_linear": "#c1121f",
     "issf_mlp": "#f77f00",

@@ -1,8 +1,7 @@
-"""Step identities, observed endpoints, and incoming movement without covariates."""
+"""Step identities and observed endpoints without covariates."""
 
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 
 import numpy as np
@@ -20,65 +19,13 @@ from movebench.geometry import (
 from movebench.layers.config import FixedStepSpec
 from movebench.trajectories import (
     INDIVIDUAL_COL,
-    LAT_COL,
-    LON_COL,
-    POINT_ID_COL,
-    TIME_COL,
     canonicalize_split_key,
-    geodesic_distance_m,
     load_step_rows,
 )
 
 
-def incoming_step_rows(
-    trajectories_path: str | Path, point_ids: list[int]
-) -> list[dict[str, object]]:
-    """Use the baseline predecessor rule without parsing raw timestamps."""
-    rows: list[dict[str, object]] = []
-    with open(trajectories_path, "r", encoding="utf-8", newline="") as handle:
-        for row in csv.DictReader(handle):
-            timestamp = str(row.get(TIME_COL, "")).strip()
-            if not timestamp:
-                continue
-            rows.append({
-                "point_id": int(row[POINT_ID_COL]),
-                "timestamp": timestamp,
-                "lon": float(row[LON_COL]),
-                "lat": float(row[LAT_COL]),
-                "individual": str(row[INDIVIDUAL_COL]),
-            })
-
-    rows.sort(key=lambda row: (str(row["individual"]), str(row["timestamp"])))
-    prev_by_individual: dict[str, dict[str, object]] = {}
-    by_point: dict[int, dict[str, object]] = {}
-    for row in rows:
-        prev = prev_by_individual.get(str(row["individual"]))
-        if prev is None:
-            length_m = float("nan")
-        else:
-            length_m = float(geodesic_distance_m(
-                [float(prev["lat"])], [float(prev["lon"])],
-                [float(row["lat"])], [float(row["lon"])],
-            )[0])
-        row["prev_step_length_m"] = length_m
-        row["prev_timestamp"] = None if prev is None else prev["timestamp"]
-        by_point[int(row["point_id"])] = row
-        prev_by_individual[str(row["individual"])] = row
-    return [by_point[int(point_id)] for point_id in point_ids]
-
-
-def prepare_step_fields(
-    rows: pd.DataFrame, trajectories_path: str | Path
-) -> dict[str, torch.Tensor | list[str]]:
-    """Prepare shared fields once, preserving the supplied step order and precision."""
-    incoming = incoming_step_rows(trajectories_path, rows["point_id_start"].tolist())
-    for row in incoming:
-        row["prev_step_dt_s"] = (
-            float("nan") if row["prev_timestamp"] is None else (
-                pd.Timestamp(row["timestamp"]).value
-                - pd.Timestamp(row["prev_timestamp"]).value
-            ) / 1e9
-        )
+def prepare_step_fields(rows: pd.DataFrame) -> dict[str, torch.Tensor | list[str]]:
+    """Convert the step DataFrame into tensors and metadata for PyTorch datasets."""
     start = rows[["start_lon", "start_lat"]].to_numpy(dtype=np.float64)
     end = rows[["end_lon", "end_lat"]].to_numpy(dtype=np.float64)
     x_m, y_m = local_xy_m_from_lonlat(start[:, 0], start[:, 1], end[:, 0], end[:, 1])
@@ -97,8 +44,6 @@ def prepare_step_fields(
         fields[field] = torch.from_numpy(
             rows[column].to_numpy(dtype="datetime64[ns]").astype(np.int64)
         )
-    for field in ("prev_step_length_m", "prev_step_dt_s"):
-        fields[field] = torch.tensor([row[field] for row in incoming], dtype=torch.float64)
     return fields
 
 
@@ -132,7 +77,7 @@ class StepDataset(Dataset):
         self.pixel_size_m = grid_pixel_size_m(
             output_hw=self.output_hw, buffer_m=support.max_step_length_m
         )
-        self._fields = prepare_step_fields(self.step_starts_df, trajectories_path)
+        self._fields = prepare_step_fields(self.step_starts_df)
 
     def __len__(self) -> int:
         return len(self.step_starts_df)

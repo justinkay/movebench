@@ -60,16 +60,6 @@ METHODS: dict[str, dict[str, object]] = {
         "model": {},
         "hparams": {},
     },
-    "baseline_constvel": {
-        "key": "baseline_constvel",
-        "artifact_requirement": "points",
-        "requires_normalization_stats": False,
-        "implementation": "movebench.models.baselines:ConstantVelocity",
-        "fit_reuse": "rebuild",
-        "gpus": 0,
-        "model": {},
-        "hparams": {},
-    },
     "baseline_randomwalk": {
         "key": "baseline_randomwalk",
         "artifact_requirement": "points",

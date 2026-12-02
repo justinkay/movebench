@@ -25,7 +25,6 @@ from movebench.trajectories import INDIVIDUAL_COL, read_prepared_steps
 
 METHODS = {
     "baseline_nomove": ("baseline_nomove", "baselines:run_nomove"),
-    "baseline_constvel": ("baseline_constvel", "baselines:run_constvel"),
     "baseline_randomwalk": ("baseline_randomwalk", "baselines:run_randomwalk"),
     "issf_linear": ("issf_linear", "issf:run_linear"),
     "issf_mlp": ("issf_mlp", "issf:run_mlp"),

@@ -5,7 +5,6 @@ EXPERIMENT = {
     "covariate_sets": ["all"],
     "methods": [
         "baseline_nomove",
-        "baseline_constvel",
         "baseline_randomwalk",
     ],
     "seed": 0,

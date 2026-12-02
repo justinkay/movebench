@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import torch
 
+from movebench import evaluation as scoring
 from movebench.bench import artifacts, config, planning, report, results, run, run_state, summary
 from movebench.bench.evaluation import runner as evaluation
 from movebench.datasets.types import DataSplit
@@ -65,13 +66,17 @@ class BenchExecutionTest(unittest.TestCase):
             "geometry": LOCAL_GEOMETRY, "output_hw": (3, 3),
         }
         self.enterContext(patch.object(config, "resolve_timescale", return_value=self.timescale))
-        self.enterContext(patch.object(evaluation, "_selected_splits_for_split", return_value=None))
+        self.enterContext(patch.object(evaluation, "_evaluation_inputs", side_effect=
+            lambda *, run_payload, split_key: {
+                "steps": None, "split": split_key, "output_hw": (3, 3), "support_buffer_m": 3.,
+            }
+        ))
         self.truth = [
             {"point_id_start": point, "step_index": i, "in_support": True,
              "truth_xy_m": torch.tensor([3., 4.], dtype=torch.float64)}
             for i, point in enumerate((10, 20))
         ]
-        self.enterContext(patch.object(evaluation, "_support_rows_for_split", return_value=(self.truth, 3.)))
+        self.enterContext(patch.object(scoring, "_support_rows", return_value=self.truth))
         self.payload = {
             "run_key": "origin", "method": "origin", "implementation": self.entry["implementation"],
             "seed": 0, "study_id": "study", "timescale": "1h", "covariate_set": "all",
@@ -130,7 +135,7 @@ class BenchExecutionTest(unittest.TestCase):
         before = {p.name: p.read_bytes() for p in (self.directory / "predictions").iterdir()}
         with (
             patch.object(OriginMethod, "predict", side_effect=AssertionError("predicted")),
-            patch.object(evaluation, "_score_split", wraps=evaluation._score_split) as score,
+            patch.object(scoring, "evaluate", wraps=scoring.evaluate) as score,
             patch.object(evaluation, "evaluate_run_dir", side_effect=AssertionError("rescored")),
         ):
             self.assertEqual(self.execute()["status"], "completed")
@@ -158,7 +163,7 @@ class BenchExecutionTest(unittest.TestCase):
                     torch.save(prediction, path)
                 with (
                     patch.object(OriginMethod, "predict", autospec=True, side_effect=OriginMethod.predict) as predict,
-                    patch.object(evaluation, "_score_split", wraps=evaluation._score_split) as score,
+                    patch.object(scoring, "evaluate", wraps=scoring.evaluate) as score,
                 ):
                     self.assertEqual(self.execute()["status"], "completed")
                 self.assertEqual(predict.call_count, 1)
@@ -355,7 +360,7 @@ class BenchExecutionTest(unittest.TestCase):
         with (
             patch.object(OriginMethod, "fit", new=save),
             patch.object(OriginMethod, "predict", side_effect=AssertionError("predicted")),
-            patch.object(evaluation, "_score_split", side_effect=AssertionError("scored")),
+            patch.object(scoring, "evaluate", side_effect=AssertionError("scored")),
         ):
             self.assertEqual(self.execute()["status"], "completed")
         self.assertEqual(self.status(), "completed")
@@ -366,7 +371,7 @@ class BenchExecutionTest(unittest.TestCase):
     def test_predictions_and_score_rows_are_released_between_splits_and_before_replacement(self):
         references = []
         predict = OriginMethod.predict
-        score = evaluation._score_split
+        score = scoring.evaluate
 
         class Rows(list):
             pass
@@ -375,24 +380,24 @@ class BenchExecutionTest(unittest.TestCase):
             self.assertTrue(all(ref() is None for ref in references))
             return predict(method, data)
 
-        def watched_score(**kwargs):
-            rows, summary = score(**kwargs)
+        def watched_score(predictions, **kwargs):
+            rows, summary = score(predictions, **kwargs)
             rows = Rows(rows)
-            references.extend([weakref.ref(rows), weakref.ref(kwargs["pred_artifact"]["point_id_start"])])
+            references.extend([weakref.ref(rows), weakref.ref(predictions["point_id_start"])])
             return rows, summary
 
-        with patch.object(OriginMethod, "predict", new=watched_predict), patch.object(evaluation, "_score_split", new=watched_score):
+        with patch.object(OriginMethod, "predict", new=watched_predict), patch.object(scoring, "evaluate", new=watched_score):
             self.assertEqual(self.execute()["status"], "completed")
         self.assertTrue(all(ref() is None for ref in references))
         references.clear()
 
-        def reject(**kwargs):
+        def reject(predictions, **kwargs):
             if not references:
-                references.append(weakref.ref(kwargs["pred_artifact"]["point_id_start"]))
+                references.append(weakref.ref(predictions["point_id_start"]))
                 raise ValueError("reject cache")
-            return score(**kwargs)
+            return score(predictions, **kwargs)
 
-        with patch.object(OriginMethod, "predict", new=watched_predict), patch.object(evaluation, "_score_split", new=reject):
+        with patch.object(OriginMethod, "predict", new=watched_predict), patch.object(scoring, "evaluate", new=reject):
             self.assertEqual(self.execute()["status"], "completed")
 
     def test_execution_and_report_accept_supported_representations(self):
@@ -423,7 +428,7 @@ class BenchExecutionTest(unittest.TestCase):
 
 class BenchRegistrationTest(unittest.TestCase):
     def test_builtin_declarations_and_experiment_groups(self):
-        self.assertEqual(len(config.METHODS), 11)
+        self.assertEqual(len(config.METHODS), 10)
         self.assertNotIn("fit_reuse", config.METHODS["moveformer_full_predictonly"])
         for key, entry in config.METHODS.items():
             self.assertNotIn("executor", entry)
