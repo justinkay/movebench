@@ -13,7 +13,7 @@ from movebench.geometry import DEFAULT_OUTPUT_HW
 from movebench.layers import REGISTRY
 from movebench.layers.config import _format_slug_duration, load_layers_config
 from movebench.layers.plan import LayerPlan
-from movebench.layers.selection import select_band_ids, selection_tokens
+from movebench.layers.selection import select_band_ids, selection_tokens, subset_plan
 from movebench.release import LATEST_RELEASE, load_release, release_layer_registry
 from movebench.trajectories import (
     SET_COL,
@@ -731,6 +731,47 @@ class Study:
         if shuffle is None:
             shuffle = split == "train"
         return step_candidates.step_candidate_loader(
+            dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
+            device=torch.device("cpu"),
+        )
+
+    def step_raster_loader(
+        self,
+        timescale: str,
+        *,
+        layers: str | list[str] | None,
+        split: str = "train",
+        batch_size: int = 256,
+        shuffle: bool | None = None,
+        num_workers: int = 0,
+        normalize_env: bool = True,
+    ):
+        """Load step metadata, environmental grids, and observed endpoint targets.
+
+        Select at least one environmental layer. By default, only training steps
+        are shuffled. Released studies use their saved steps.
+        """
+        split = canonicalize_split_key(split)
+        plan, output_hw = self._step_settings(timescale, split=split)
+        band_ids = self._select_band_ids(plan, layers)
+        if not band_ids:
+            raise ValueError("step_raster_loader requires at least one environmental layer")
+        _, plan = subset_plan(plan, band_ids)
+        reader = rasters.RasterDataset(
+            study_dir=self.study_dir,
+            trajectories_path=self.trajectories_path,
+            split=split,
+            plan=plan,
+            sampler_config=self._load_sampler(None),
+            output_hw=output_hw,
+            normalize=normalize_env,
+            mode="steps",
+            prepared_timescale=timescale if self.release is not None else None,
+        )
+        dataset = rasters.StepRasterDataset(reader, include_env=True)
+        if shuffle is None:
+            shuffle = split == "train"
+        return rasters.make_grid_loader(
             dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
             device=torch.device("cpu"),
         )

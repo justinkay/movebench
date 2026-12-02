@@ -6,7 +6,7 @@ import torch
 import torch.nn.functional as F
 
 from movebench import ssf_grid
-from movebench.datasets.rasters import grid_dataset
+from movebench.datasets.rasters import grid_dataset, make_grid_loader
 from movebench.datasets.points import training_steps
 from movebench.datasets.step_candidates import step_candidate_dataset, step_candidate_loader
 from movebench.models.ssf import LinearStepSelect
@@ -77,9 +77,18 @@ class CandidateMethod:
                 step_lengths_m=steps["step_length_m"].to_numpy(),
                 turn_angles_rad=steps["turn_angle_rad"].to_numpy(),
             )
+        grid = grid_dataset(data, plan=self.dataset_.plan, include_env=True)
+        loader = make_grid_loader(
+            grid,
+            batch_size=ssf_grid.scaled_step_batch_size(
+                batch_size=self.hparams["batch_size"],
+                train_points_per_step=int(self.sampler_state_["num_candidates"]) + 1,
+                output_hw=grid.output_hw,
+            ),
+            shuffle=False, num_workers=0, device=torch.device("cpu"),
+        )
         return ssf_grid.build_ssf_grid_artifact(
-            grid_dataset=grid_dataset(data, plan=self.dataset_.plan, include_env=True),
-            sampler_state=self.sampler_state_, batch_size=self.hparams["batch_size"],
-            num_workers=0, device=torch.device("cpu"), model=self.model_,
+            loader=loader, sampler_state=self.sampler_state_,
+            device=torch.device("cpu"), model=self.model_,
             feature_adapter=self.dataset_,  # Grid cells also use make_model_batch.
         )

@@ -8,19 +8,25 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+import rasterio
 import torch
 import yaml
+from rasterio.transform import from_bounds
 from torch.utils.data import RandomSampler, SequentialSampler
 
 from movebench import Study, ssf_grid
-from movebench.datasets import step_candidates, steps
+from movebench.datasets import rasters, step_candidates, steps
 from movebench.datasets.types import DataSplit, StepInputs
 from movebench.evaluation import _truth_xy_m_for_step
 from movebench.features import points as point_features
 from movebench.features.config import SamplerConfig
 from movebench.features.manifest import PointFeatureManifest, write_manifest
-from movebench.geometry import DEFAULT_OUTPUT_HW, LOCAL_GEOMETRY, grid_pixel_size_m
+from movebench.geometry import (
+    DEFAULT_OUTPUT_HW, LOCAL_GEOMETRY, grid_pixel_size_m,
+    local_bounds_to_wgs84_parts, lonlat_from_local_xy_m,
+)
 from movebench.layers import REGISTRY
+from movebench.layers.selection import subset_plan
 from movebench.models import ssf
 from movebench.trajectories import INDIVIDUAL_COL, load_step_rows, write_prepared_steps
 import test_prepared_steps as prepared_steps
@@ -584,6 +590,294 @@ class PublicCandidateLoaderTest(unittest.TestCase):
         self.assertEqual([row["point_id_start"] for row in per_step], [50, 30, 60])
         self.assertEqual(summary["n_steps_scored"], 3)
         self.assertTrue(np.isfinite(summary["energy_score"]))
+
+
+class PublicRasterLoaderTest(unittest.TestCase):
+    def setUp(self):
+        fixture = PublicCandidateLoaderTest()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        self.fixture = fixture
+        self.study = fixture.study
+        self.rows = fixture.rows
+        self.sampler = fixture.sampler
+        release = fixture.fixture
+        layers = {**fixture.layers, "layers": ["dem", "slope", "landsat_ndvi", "hii", "bioclim"]}
+        (release.release_dir / "layers.yaml").write_text(yaml.safe_dump(layers))
+        for name in ("slope", "hii", "bioclim"):
+            release.definition["layer_definitions"][name] = asdict(REGISTRY.get(name))
+        release.definition["shared_sources"] = {
+            name: {"path": f"shared/{name}"} for name in ("hii", "bioclim")
+        }
+        release._write_definition()
+        self.plan = self.study.layer_plan()
+        self.raster_root = self.study.study_dir / "rasters" / self.plan.rasters_hash
+        self.bounds = (-.05, -.05, .05, .05)
+        yy, xx = np.mgrid[:101, :101]
+        self.dem = (100. + xx * .4 + yy * .7).astype(np.float32)
+        self.dem[45:49, 48:52] = -9999.
+        self._write_tiff(self.raster_root / "tiles/dem/tile.tif", self.dem)
+        (self.raster_root / "tiles/dem/index.json").write_text(json.dumps({"tiles": [{
+            "file": "tile.tif", "bounds": dict(zip(
+                ("min_lon", "min_lat", "max_lon", "max_lat"), self.bounds,
+            )),
+        }]}))
+        for point_id in release.fixture.raw.point_id:
+            values = np.stack([
+                .1 * (index + 1) + xx * .0001 + yy * .0002 + int(point_id) * .00001
+                for index in range(len(REGISTRY.get("landsat").bands))
+            ]).astype(np.float32)
+            values[:, 45:49, 48:52] = -9999.
+            self._write_tiff(self.raster_root / f"chips/high_res/{point_id:05d}.tif", values)
+        self._write_tiff(release.release_dir / "shared/hii/hii_2020-01-01.tif", 10. + xx * .02)
+        for band in range(1, 20):
+            self._write_tiff(release.release_dir / f"shared/bioclim/wc2.1_30s_bio_{band}.tif", band + yy * .03)
+        self.stats_path = fixture.stores["train"][0] / "train_stats.json"
+        stats = json.loads(self.stats_path.read_text())
+        stats["band_stats"] = {band: {"mean": 2., "std": 3.} for band in self.plan.band_ids_in_order()}
+        self.stats_path.write_text(json.dumps(stats))
+
+    def _write_tiff(self, path, values, *, bounds=None):
+        values = np.asarray(values, dtype=np.float32)
+        if values.ndim == 2:
+            values = values[None]
+        count, height, width = values.shape
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with rasterio.open(
+            path, "w", driver="GTiff", count=count, height=height, width=width,
+            dtype="float32", crs="EPSG:4326", nodata=-9999.,
+            transform=from_bounds(*(self.bounds if bounds is None else bounds), width, height),
+        ) as target:
+            target.write(values)
+
+    def test_released_batches_need_no_candidate_stores_or_raw_trajectories(self):
+        indices, _ = subset_plan(self.plan, self.study._select_band_ids(self.plan, "lite"))
+        reference = self.study.raster_dataset(split="test_temporal", mode="steps", output_hw=(5, 5))
+        samples = [reference[idx] for idx in range(len(reference))]
+        expected = steps.prepare_step_fields(reference.step_starts_df)
+        expected.update(
+            env=torch.stack([sample[0][indices] for sample in samples]),
+            valid=torch.stack([sample[1][indices] for sample in samples]),
+            target_hw=torch.stack([sample[2] for sample in samples]),
+        )
+        stats = self.stats_path.read_bytes()
+        shutil.rmtree(self.study.study_dir / "points")
+        self.stats_path.parent.mkdir(parents=True)
+        self.stats_path.write_bytes(stats)
+        self.study.trajectories_path.unlink()
+        for target in (
+            "movebench.trajectories.load_trajectories_csv",
+            "movebench.trajectories.fit_train_step_support",
+            "movebench.trajectories.select_step_starts_with_support",
+            "movebench.datasets.rasters.load_trajectories_csv",
+            "movebench.datasets.rasters.RasterDataset._select_reference_layer",
+            "movebench.features.normalization.PointStoreReader",
+            "movebench.features.normalization.load_point_store_manifest",
+        ):
+            self.enterContext(patch(target, side_effect=AssertionError(target)))
+        for workers in (0, 1):
+            with self.subTest(workers=workers):
+                loader = self.study.step_raster_loader(
+                    "1h", layers="lite", split="test-temporal", batch_size=2, num_workers=workers,
+                )
+                dataset = loader.dataset
+                self.assertFalse(hasattr(dataset.rasters, "_ref_layer"))
+                self.assertEqual(dataset.step_time_s, 3600)
+                self.assertEqual(dataset.band_ids, [self.plan.band_ids_in_order()[idx] for idx in indices])
+                self.assertEqual(dataset.output_hw, (5, 5))
+                self.assertEqual(dataset.pixel_size_m, reference.pixel_size_m)
+                self.assertEqual(dataset.geometry, LOCAL_GEOMETRY)
+                batches = list(loader)
+                self.assertEqual([len(batch["point_id_start"]) for batch in batches], [2, 1])
+                actual = {
+                    key: sum([batch[key] for batch in batches], []) if isinstance(value, list)
+                    else torch.cat([batch[key] for batch in batches])
+                    for key, value in expected.items()
+                }
+                self.fixture._assert_batch_equal(actual, expected)
+                self.assertEqual(actual["point_id_start"].tolist(), [60, 30, 50])
+
+    def test_shuffle_defaults_and_overrides_preserve_complete_raster_steps(self):
+        for split in ("train", "test-temporal"):
+            reference = self.study.step_raster_loader("1h", layers="hii", split=split, shuffle=False).dataset
+            expected = {int(reference.collate([idx])["point_id_start"][0]): reference.collate([idx])
+                        for idx in range(len(reference))}
+            for options in ({}, {"shuffle": None}, {"shuffle": False}, {"shuffle": True}):
+                with self.subTest(split=split, **options):
+                    loader = self.study.step_raster_loader("1h", layers="hii", split=split, batch_size=2, **options)
+                    shuffle = split == "train" if options.get("shuffle") is None else options["shuffle"]
+                    self.assertIsInstance(loader.sampler, RandomSampler if shuffle else SequentialSampler)
+                    point_ids = []
+                    for batch in loader:
+                        for index, point_id in enumerate(batch["point_id_start"].tolist()):
+                            point_ids.append(point_id)
+                            self.fixture._assert_batch_equal(
+                                {key: value[index:index + 1] for key, value in batch.items()}, expected[point_id],
+                            )
+                    self.assertCountEqual(point_ids, expected)
+                    if not shuffle:
+                        self.assertEqual(point_ids, list(expected))
+
+    def test_selected_sources_preserve_values_geometry_and_dependencies(self):
+        for normalize in (False, True):
+            full = self.study.raster_dataset(mode="steps", output_hw=(5, 5), normalize=normalize)
+            env, valid, target, transform, crs = full[0]
+            for selection in ("hii", "bioclim", "hii,bioclim", "dem,hii,bioclim", "slope", "ndvi", "lite", ["all"]):
+                with self.subTest(selection=selection, normalize=normalize):
+                    loader = self.study.step_raster_loader(
+                        "1h", layers=selection, shuffle=False, normalize_env=normalize,
+                    )
+                    dataset = loader.dataset
+                    indices, plan = subset_plan(self.plan, self.study._select_band_ids(self.plan, selection))
+                    self.assertEqual(dataset.rasters.plan, plan)
+                    self.assertEqual(plan.rasters_hash, self.plan.rasters_hash)
+                    actual = dataset.rasters[0]
+                    torch.testing.assert_close(actual[0], env[indices], rtol=0, atol=0)
+                    torch.testing.assert_close(actual[1], valid[indices], rtol=0, atol=0)
+                    torch.testing.assert_close(actual[2], target, rtol=0, atol=0)
+                    self.assertEqual(actual[3:], (transform, crs))
+
+    def test_local_tiff_only_selections_need_no_chips_or_tiles(self):
+        expected = self.study.step_raster_loader("1h", layers="hii,bioclim", shuffle=False).dataset.collate([0])
+        shutil.rmtree(self.raster_root)
+        with patch.object(rasters.RasterDataset, "_select_reference_layer", side_effect=AssertionError("reference")):
+            for selection, bands in (("hii", [0]), ("bioclim", list(range(1, 20))), ("hii,bioclim", list(range(20)))):
+                with self.subTest(selection=selection):
+                    batch = self.study.step_raster_loader("1h", layers=selection, shuffle=False).dataset.collate([0])
+                    self.fixture._assert_batch_equal(batch, {
+                        **expected, "env": expected["env"][:, bands], "valid": expected["valid"][:, bands],
+                    })
+
+    def test_public_errors_precede_raster_and_loader_access(self):
+        manifest = json.loads(self.study.manifest_path.read_text())
+        manifest["preparation"]["7d"] = {"status": "unsupported", "reason": "Too few observations."}
+        self.study.manifest_path.write_text(json.dumps(manifest))
+        with patch.object(rasters, "RasterDataset", side_effect=AssertionError("reader")):
+            with self.assertRaisesRegex(ValueError, "7d.*Too few observations"):
+                self.study.step_raster_loader("7d", layers="unknown")
+            with self.assertRaisesRegex(ValueError, "No forecast steps.*test_individual"):
+                self.study.step_raster_loader("1h", layers="all", split="test-individual")
+            for layers in (None, []):
+                with self.assertRaisesRegex(ValueError, "at least one environmental layer"):
+                    self.study.step_raster_loader("1h", layers=layers)
+            with self.assertRaisesRegex(ValueError, "Unknown layer"):
+                self.study.step_raster_loader("1h", layers="unknown")
+        _, empty = subset_plan(self.plan, [])
+        with self.assertRaisesRegex(ValueError, "at least one environmental channel"):
+            rasters.RasterDataset(
+                study_dir=self.study.study_dir, trajectories_path=self.study.trajectories_path,
+                split="train", plan=empty, mode="steps", normalize=False,
+            )
+
+    def test_unversioned_raster_steps_match_requested_split_selection(self):
+        root = self.fixture.fixture.root
+        directory = root / "studies/fixture"
+        shutil.copytree(self.study.study_dir, directory)
+        study = Study("fixture", release=None, data_root=root)
+        with patch("movebench.trajectories.read_prepared_steps", side_effect=AssertionError("released steps")):
+            for split, ids in (("train", [20]), ("test-temporal", [30, 50])):
+                loader = study.step_raster_loader("1h", layers="dem", split=split, shuffle=False, normalize_env=False)
+                batch = next(iter(loader))
+                self.assertEqual(batch["point_id_start"].tolist(), ids)
+                metadata = next(iter(study.step_loader("1h", split=split, shuffle=False)))
+                self.fixture._assert_batch_equal({key: batch[key] for key in metadata}, metadata)
+            with patch.object(rasters, "make_grid_loader", side_effect=AssertionError("loader")):
+                with self.assertRaisesRegex(ValueError, "No valid step starts.*test_individual"):
+                    study.step_raster_loader("1h", layers="dem", split="test-individual", normalize_env=False)
+
+    def test_multipart_bounds_and_outside_grid_targets(self):
+        rows = self.rows.copy()
+        rows["start_lon"], rows["start_lat"] = 179.999, 0.
+        rows["end_lon"], rows["end_lat"] = lonlat_from_local_xy_m(179.999, 0., 250., 100.)
+        outside = rows["point_id_start"] == 30
+        rows.loc[outside, ["end_lon", "end_lat"]] = lonlat_from_local_xy_m(179.999, 0., 10_000., 0.)
+        rows.to_csv(self.study.study_dir / "steps-1h.csv", index=False)
+        tiles = []
+        for name, bounds, value in (("east", (179.95, -.05, 180., .05), 10.), ("west", (-180., -.05, -179.95, .05), 20.)):
+            self._write_tiff(self.raster_root / f"tiles/dem/{name}.tif", np.full((101, 51), value), bounds=bounds)
+            tiles.append({"file": f"{name}.tif", "bounds": dict(zip(("min_lon", "min_lat", "max_lon", "max_lat"), bounds))})
+        (self.raster_root / "tiles/dem/index.json").write_text(json.dumps({"tiles": tiles}))
+        dataset = self.study.step_raster_loader(
+            "1h", layers="dem", split="test_temporal", normalize_env=False,
+        ).dataset
+        with patch.object(dataset.rasters.io, "load_layer", wraps=dataset.rasters.io.load_layer) as read:
+            batch = dataset.collate([0])
+        buffer = dataset.rasters.step_buffer_m + dataset.pixel_size_m / 2
+        self.assertEqual(
+            [call.kwargs["bounds_latlon"] for call in read.call_args_list],
+            list(local_bounds_to_wgs84_parts(179.999, 0., (-buffer, -buffer, buffer, buffer))),
+        )
+        self.assertEqual(read.call_count, 2)
+        self.assertTrue(batch["valid"].all())
+        self.assertTrue(torch.any(batch["env"] == 10.))
+        self.assertTrue(torch.any(batch["env"] == 20.))
+        self.assertEqual(batch["target_hw"].sum(), 1.)
+        torch.testing.assert_close(batch["truth_xy_m"], torch.tensor([[250., 100.]], dtype=torch.float64))
+        self.assertEqual(dataset.collate([1])["target_hw"].sum(), 0.)
+
+    def test_grid_helper_accepts_step_and_raster_loaders(self):
+        state = {"gamma_used": True, "gamma_params": (2.3, 0., 170.),
+                 "vonmises_used": True, "vonmises_params": (1.2, .3, 1.)}
+        for split in ("train", "test_temporal"):
+            with self.subTest(split=split):
+                options = dict(split=split, batch_size=2, shuffle=False)
+                step_loader = self.study.step_loader("1h", **options)
+                raster_loader = self.study.step_raster_loader("1h", layers="hii", **options)
+                predictions = [ssf_grid.build_ssf_grid_artifact(
+                    loader=loader, sampler_state=state, device=torch.device("cpu"), model=None, feature_adapter=None,
+                ) for loader in (step_loader, raster_loader)]
+                self.fixture._assert_batch_equal(*predictions)
+        empty = steps.StepDataset(
+            study_dir=self.study.study_dir, trajectories_path=self.study.trajectories_path,
+            split="test_individual", step_spec=self.plan.step_spec, prepared_timescale="1h", output_hw=(5, 5),
+        )
+        prediction = ssf_grid.build_ssf_grid_artifact(
+            loader=steps.step_loader(empty, batch_size=2, shuffle=False, num_workers=0),
+            sampler_state={}, device=torch.device("cpu"), model=None, feature_adapter=None,
+        )
+        self.assertEqual(prediction["scores"].shape, (0, 5, 5))
+        self.assertEqual(prediction["point_id_start"].dtype, torch.int64)
+
+    def test_issf_prediction_reuses_training_features_without_test_candidates(self):
+        band_ids = self.study._select_band_ids(self.plan, "lite")
+        inputs = {
+            "study_dir": self.study.study_dir, "trajectories_path": self.study.trajectories_path,
+            "plan": self.plan, "sampler": self.sampler, "prepared_timescale": "1h",
+            "point_stores": {"test_temporal": {"manifest": SimpleNamespace(extraction={})}},
+        }
+        metadata = {"band_ids": band_ids, "output_hw": (5, 5)}
+        train, test = (DataSplit(split, metadata, inputs) for split in ("train", "test_temporal"))
+        shutil.rmtree(self.fixture.stores["test_temporal"][0])
+        for include_time in (False, True):
+            with self.subTest(include_time=include_time):
+                features = step_candidates.step_candidate_dataset(train, include_time=include_time)
+                method = ssf.linear_method(model_config={"include_time": include_time},
+                                           hparams={"batch_size": 32, "prediction_num_workers": 0}, seed=0)
+                method.train_, method.datasets_, method.device_ = train, {"train": features}, torch.device("cpu")
+                method.sampler_state_ = {"num_candidates": 2, "gamma_used": True, "gamma_params": (2.3, 0., 170.),
+                                         "vonmises_used": True, "vonmises_params": (1.2, .3, 1.)}
+                method.model_ = ssf.LinearStepSelect(features.c_env, include_time=include_time)
+                grid = rasters.grid_dataset(test, plan=features.plan, include_env=True)
+                batch = grid.collate(range(len(grid)))
+                lengths, angles = ssf_grid.movement_features_flat(
+                    start_bearing_rad=batch["start_bearing_rad"].float(),
+                    output_hw=grid.output_hw, pixel_size_m=grid.pixel_size_m,
+                )
+                expected = features.make_model_batch(
+                    env=batch["env"].flatten(2), valid=batch["valid"].flatten(2),
+                    step_length_m=lengths, turn_angle_rad=angles, timestamp_ns=batch["timestamp_ns"],
+                )
+                model_batches = []
+                method.model_.register_forward_pre_hook(lambda _model, args: model_batches.append(args[0]))
+                with (
+                    patch.object(ssf, "step_candidate_dataset", side_effect=AssertionError("new candidate dataset")),
+                    patch.object(features, "load_batch", side_effect=AssertionError("training candidates")),
+                ):
+                    prediction = method.predict(test)
+                self.assertEqual(prediction["point_id_start"].tolist(), [60, 30, 50])
+                self.assertEqual(prediction["scores"].shape, (3, 5, 5))
+                self.assertEqual(len(model_batches), 1)
+                self.fixture._assert_batch_equal(model_batches[0], expected)
 
 
 if __name__ == "__main__":

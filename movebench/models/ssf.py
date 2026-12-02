@@ -12,7 +12,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 import movebench.ssf_grid as ssf_grid
-from movebench.datasets.rasters import grid_dataset
+from movebench.datasets.rasters import grid_dataset, make_grid_loader
 from movebench.datasets.points import training_sampler
 from movebench.datasets.step_candidates import (
     step_candidate_dataset,
@@ -369,12 +369,22 @@ class ISSFMethod:
     def predict(self, data):
         if self.sampler_state_ is None:
             self.sampler_state_ = training_sampler(self.train_)
-        dataset = self._dataset(data)
-        return ssf_grid.build_ssf_grid_artifact(
-            grid_dataset=grid_dataset(data, plan=dataset.plan, include_env=True),
-            sampler_state=self.sampler_state_,
-            batch_size=int(self.hparams.get("batch_size", 256)),
+        dataset = self._dataset(self.train_)
+        grid = grid_dataset(data, plan=dataset.plan, include_env=True)
+        loader = make_grid_loader(
+            grid,
+            batch_size=ssf_grid.scaled_step_batch_size(
+                batch_size=int(self.hparams.get("batch_size", 256)),
+                train_points_per_step=int(self.sampler_state_["num_candidates"]) + 1,
+                output_hw=grid.output_hw,
+            ),
+            shuffle=False,
             num_workers=int(self.hparams.get("prediction_num_workers", 4) or 0),
+            device=self.device_,
+        )
+        return ssf_grid.build_ssf_grid_artifact(
+            loader=loader,
+            sampler_state=self.sampler_state_,
             device=self.device_, model=self.model_, feature_adapter=dataset,
         )
 

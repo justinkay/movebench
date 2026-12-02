@@ -17,11 +17,13 @@ from rasterio.transform import array_bounds, from_bounds, rowcol
 from rasterio.warp import calculate_default_transform
 from torch.utils.data import DataLoader, Dataset
 
+from movebench.datasets.steps import prepare_step_fields
 from movebench.datasets.types import DataSplit
 from movebench.features.config import SamplerConfig
 from movebench.features.normalization import load_points_normalization_mean_std
 from movebench.geometry import (
     DEFAULT_OUTPUT_HW,
+    LOCAL_GEOMETRY,
     grid_pixel_size_m,
     local_aeqd_crs,
     local_bounds_to_wgs84_parts,
@@ -102,6 +104,8 @@ class RasterDataset(Dataset):
         self.trajectories_path = Path(trajectories_path)
         self.split = str(split)
         self.plan = plan
+        if not plan.num_channels():
+            raise ValueError("RasterDataset requires at least one environmental channel")
         try:
             oh, ow = output_hw
         except Exception as e:
@@ -138,25 +142,6 @@ class RasterDataset(Dataset):
         else:
             self._mean = None
             self._std = None
-
-        df_all = load_trajectories_csv(str(self.trajectories_path))
-        split_df = df_all[df_all[SET_COL] == self.split].copy()
-        if len(split_df) == 0:
-            raise ValueError(
-                f"No rows found for split={split!r} in {self.trajectories_path}"
-            )
-        self.df = split_df
-
-        if POINT_ID_COL not in split_df.columns:
-            raise ValueError(
-                f"trajectories.csv missing required column: {POINT_ID_COL!r}"
-            )
-        if LON_COL not in split_df.columns or LAT_COL not in split_df.columns:
-            raise ValueError(
-                f"trajectories.csv missing required columns: {LON_COL!r}, {LAT_COL!r}"
-            )
-        if TIME_COL not in split_df.columns:
-            raise ValueError(f"trajectories.csv missing required column: {TIME_COL!r}")
 
         self._step_starts_df: pd.DataFrame | None = None
         self._step_buffer_m: float | None = None
@@ -210,6 +195,25 @@ class RasterDataset(Dataset):
                 )
             self._step_buffer_m = buffer_m
         else:
+            df_all = load_trajectories_csv(str(self.trajectories_path))
+            split_df = df_all[df_all[SET_COL] == self.split].copy()
+            if len(split_df) == 0:
+                raise ValueError(
+                    f"No rows found for split={split!r} in {self.trajectories_path}"
+                )
+            self.df = split_df
+
+            if POINT_ID_COL not in split_df.columns:
+                raise ValueError(
+                    f"trajectories.csv missing required column: {POINT_ID_COL!r}"
+                )
+            if LON_COL not in split_df.columns or LAT_COL not in split_df.columns:
+                raise ValueError(
+                    f"trajectories.csv missing required columns: {LON_COL!r}, {LAT_COL!r}"
+                )
+            if TIME_COL not in split_df.columns:
+                raise ValueError(f"trajectories.csv missing required column: {TIME_COL!r}")
+
             self._rows = [
                 _Row(
                     point_id=int(row[POINT_ID_COL]),
@@ -220,7 +224,7 @@ class RasterDataset(Dataset):
                 for _, row in split_df.iterrows()
             ]
 
-        self._ref_layer = self._select_reference_layer()
+            self._ref_layer = self._select_reference_layer()
 
     @property
     def step_starts_df(self) -> pd.DataFrame:
@@ -309,9 +313,8 @@ class RasterDataset(Dataset):
         timestamp = row.timestamp
         target_crs = local_aeqd_crs(float(row.lon), float(row.lat))
         height, width = self.output_hw
-        fixed_dst_transform = None
-        support_bounds_m = None
-        bounds_parts = None
+        chip_groups: dict[str, Raster] = {}
+        source_cache: dict[str, list[Raster]] = {}
 
         if self.mode == "steps":
             if not isinstance(row, _StepRow):
@@ -342,25 +345,21 @@ class RasterDataset(Dataset):
                 support_bounds_m,
             )
 
-        ref_spec = self.registry.get(self._ref_layer)
-        chip_groups: dict[str, Raster] = {}
-        source_cache: dict[str, list[Raster]] = {}
-
-        if ref_spec.source == "gee_chip":
-            ref_group = self.plan.chip_group_for_layer(self._ref_layer)
-            if ref_group is None:
-                raise ValueError(
-                    f"Reference layer {self._ref_layer!r} is not in any chip group"
-                )
-            chip_groups[ref_group] = self.io.load_chip_group(
-                ref_group,
-                point_id=point_id,
-            )
-            reference = chip_groups[ref_group]
-            if bounds_parts is None:
-                bounds_parts = (reference.bounds,)
         else:
-            if bounds_parts is None:
+            ref_spec = self.registry.get(self._ref_layer)
+            if ref_spec.source == "gee_chip":
+                ref_group = self.plan.chip_group_for_layer(self._ref_layer)
+                if ref_group is None:
+                    raise ValueError(
+                        f"Reference layer {self._ref_layer!r} is not in any chip group"
+                    )
+                chip_groups[ref_group] = self.io.load_chip_group(
+                    ref_group,
+                    point_id=point_id,
+                )
+                reference = chip_groups[ref_group]
+                bounds_parts = (reference.bounds,)
+            else:
                 bounds_parts = (
                     self._tile_bounds_for_point(
                         self._ref_layer,
@@ -368,18 +367,17 @@ class RasterDataset(Dataset):
                         lat=float(row.lat),
                     ),
                 )
-            reference_parts = [
-                self.io.load_layer(
-                    self._ref_layer,
-                    bounds_latlon=bounds,
-                    timestamp=timestamp,
-                )
-                for bounds in bounds_parts
-            ]
-            source_cache[self._ref_layer] = reference_parts
-            reference = reference_parts[0]
+                reference_parts = [
+                    self.io.load_layer(
+                        self._ref_layer,
+                        bounds_latlon=bounds,
+                        timestamp=timestamp,
+                    )
+                    for bounds in bounds_parts
+                ]
+                source_cache[self._ref_layer] = reference_parts
+                reference = reference_parts[0]
 
-        if fixed_dst_transform is None:
             _, source_height, source_width = reference.array.shape
             fixed_dst_transform, output_width, output_height = (
                 calculate_default_transform(
@@ -400,8 +398,6 @@ class RasterDataset(Dataset):
             )
             validate_local_bounds_m(support_bounds_m)
 
-        assert bounds_parts is not None
-        assert support_bounds_m is not None
         layer_parts = list(
             self.io.iter_layers(
                 point_id=point_id,
@@ -534,8 +530,10 @@ def selected_splits_from_manifest(manifest) -> list[str] | None:
 
 
 class StepRasterDataset(Dataset):
-    """Combine step information (incoming length, turn angle, etc.) with
-    environmental rasters."""
+    """Step metadata, environmental rasters, and observed endpoint targets."""
+
+    geometry = LOCAL_GEOMETRY
+
     def __init__(self, rasters: RasterDataset, *, include_env: bool) -> None:
         if getattr(rasters, "mode", None) != "steps":
             raise ValueError("StepRasterDataset requires RasterDataset(mode='steps')")
@@ -543,15 +541,9 @@ class StepRasterDataset(Dataset):
         self.include_env = bool(include_env)
         self.output_hw = tuple(int(v) for v in rasters.output_hw)
         self.pixel_size_m = float(rasters.pixel_size_m)
-        steps = rasters.step_starts_df.reset_index(drop=True)
-        self._point_id_start = steps["point_id_start"].to_numpy(dtype=np.int64, copy=False)
-        self._timestamp_ns = steps["timestamp"].to_numpy(dtype="datetime64[ns]").astype(
-            np.int64, copy=False
-        )
-        self._start_bearing_rad = steps["start_bearing"].to_numpy(
-            dtype=np.float32, copy=False
-        )
-        self._individual_id = steps["individual-local-identifier"].astype(str).tolist()
+        self.step_time_s = int(rasters.plan.step_spec.step_time_s)
+        self.band_ids = rasters.plan.band_ids_in_order()
+        self._step_fields = prepare_step_fields(rasters.step_starts_df)
 
     def __len__(self) -> int:
         return int(len(self.rasters))
@@ -563,45 +555,39 @@ class StepRasterDataset(Dataset):
         idxs = [int(idx) for idx in indices]
         env = None
         valid = None
+        target = None
         if self.include_env:
             env_rows = []
             valid_rows = []
+            target_rows = []
             for idx in idxs:
-                env_i, valid_i, _target, _xfm, _crs = self.rasters[idx]
+                env_i, valid_i, target_i, _xfm, _crs = self.rasters[idx]
                 env_rows.append(env_i)
                 valid_rows.append(valid_i)
+                target_rows.append(target_i)
             env = torch.stack(env_rows, dim=0)
             valid = torch.stack(valid_rows, dim=0)
-        return {
-            "env": env,
-            "valid": valid,
-            "point_id_start": torch.as_tensor(
-                self._point_id_start[idxs],
-                dtype=torch.int64,
-            ),
-            "timestamp_ns": torch.as_tensor(
-                self._timestamp_ns[idxs],
-                dtype=torch.int64,
-            ),
-            "start_bearing_rad": torch.as_tensor(
-                self._start_bearing_rad[idxs],
-                dtype=torch.float32,
-            ),
-            "individual_id": [self._individual_id[idx] for idx in idxs],
+            target = torch.stack(target_rows, dim=0)
+        batch = {
+            key: [value[idx] for idx in idxs] if isinstance(value, list) else value[idxs]
+            for key, value in self._step_fields.items()
         }
+        batch.update(env=env, valid=valid, target_hw=target)
+        return batch
 
 
 def make_grid_loader(
     dataset,
     *,
     batch_size: int,
+    shuffle: bool,
     num_workers: int,
     device: torch.device,
 ) -> DataLoader:
     return DataLoader(
         dataset,
         batch_size=int(batch_size),
-        shuffle=False,
+        shuffle=bool(shuffle),
         num_workers=int(num_workers),
         collate_fn=dataset.collate,
         drop_last=False,

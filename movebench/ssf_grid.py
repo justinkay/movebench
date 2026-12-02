@@ -8,7 +8,6 @@ import torch
 from scipy import stats
 from tqdm import tqdm
 
-from movebench.datasets.rasters import make_grid_loader
 from movebench.features.points import restore_sampler_state
 from movebench.geometry import LOCAL_GEOMETRY, centered_grid_coordinates_m
 
@@ -301,14 +300,13 @@ def _move_batch_to_device(batch: dict[str, object], device: torch.device):
 @torch.no_grad()
 def build_ssf_grid_artifact(
     *,
-    grid_dataset,
+    loader,
     sampler_state: dict[str, Any],
-    batch_size: int,
-    num_workers: int,
     device: torch.device,
     model: torch.nn.Module | None,
     feature_adapter,
 ) -> dict[str, object]:
+    grid_dataset = loader.dataset
     height, width = (int(grid_dataset.output_hw[0]), int(grid_dataset.output_hw[1]))
     if len(grid_dataset) == 0:
         return {
@@ -319,20 +317,6 @@ def build_ssf_grid_artifact(
             "pixel_size_m": float(grid_dataset.pixel_size_m),
         }
 
-    step_batch_size = scaled_step_batch_size(
-        batch_size=batch_size,
-        train_points_per_step=int(sampler_state["num_candidates"]) + 1,
-        output_hw=grid_dataset.output_hw,
-    )
-    print("Computed step batch size, workers", step_batch_size, num_workers)
-
-    loader = make_grid_loader(
-        grid_dataset,
-        batch_size=step_batch_size,
-        num_workers=num_workers,
-        device=device,
-    )
-
     scores_chunks: list[torch.Tensor] = []
     point_id_chunks: list[torch.Tensor] = []
     if model is not None:
@@ -340,10 +324,11 @@ def build_ssf_grid_artifact(
             raise ValueError("feature_adapter is required when model is provided")
         model.eval()
 
-    for batch in tqdm(loader, desc=f"Generating predictions with batch size {step_batch_size} and num_workers {num_workers}"):
+    for batch in tqdm(loader, desc=f"Generating predictions with batch size {loader.batch_size} and num_workers {loader.num_workers}"):
         point_id_start = batch["point_id_start"].to(dtype=torch.int64).cpu()
+        start_bearing_rad = batch["start_bearing_rad"].to(dtype=torch.float32)
         log_q_hw, _off_grid_mass = movement_log_prior_hw(
-            start_bearing_rad=batch["start_bearing_rad"],
+            start_bearing_rad=start_bearing_rad,
             output_hw=grid_dataset.output_hw,
             pixel_size_m=float(grid_dataset.pixel_size_m),
             sampler_state=sampler_state,
@@ -358,7 +343,7 @@ def build_ssf_grid_artifact(
             flat_env = env.view(n_steps, int(env.shape[1]), height * width)
             flat_valid = valid.view(n_steps, int(valid.shape[1]), height * width)
             step_length_m, turn_angle_rad = movement_features_flat(
-                start_bearing_rad=batch["start_bearing_rad"],
+                start_bearing_rad=start_bearing_rad,
                 output_hw=grid_dataset.output_hw,
                 pixel_size_m=float(grid_dataset.pixel_size_m),
             )

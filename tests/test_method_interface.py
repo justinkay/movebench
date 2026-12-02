@@ -72,7 +72,8 @@ class MethodInterfaceTest(unittest.TestCase):
         state = {"num_candidates": 10}
         with (
             patch.object(baselines, "training_sampler", return_value=state) as sampler,
-            patch.object(baselines, "grid_dataset") as grid,
+            patch.object(baselines, "grid_dataset", return_value=SimpleNamespace(output_hw=(5, 5))) as grid,
+            patch.object(baselines, "make_grid_loader") as make_loader,
             patch.object(baselines.ssf_grid, "build_ssf_grid_artifact", return_value={}) as predict,
         ):
             method = baselines.RandomWalk(model_config={}, hparams={}, seed=0)
@@ -85,6 +86,10 @@ class MethodInterfaceTest(unittest.TestCase):
             self.assertFalse(call.kwargs["include_env"])
         for call in predict.call_args_list:
             self.assertIs(call.kwargs["sampler_state"], state)
+            self.assertIs(call.kwargs["loader"], make_loader.return_value)
+        for call in make_loader.call_args_list:
+            self.assertFalse(call.kwargs["shuffle"])
+            self.assertEqual(call.kwargs["batch_size"], 112)
 
     def test_prepared_rasters_reuses_wds_training_loader_and_keeps_evaluation_order(self):
         inputs = {
@@ -115,7 +120,7 @@ class MethodInterfaceTest(unittest.TestCase):
             self.assertEqual(call.kwargs["shardshuffle"], 0)
             self.assertEqual(call.kwargs["shuffle_buffer"], 0)
 
-    def test_issf_defers_prediction_support_and_reuses_split_datasets(self):
+    def test_issf_defers_prediction_support_and_reuses_training_features(self):
         train = DataSplit("train", {}, {"point_stores": {"train": {"manifest": object()}}})
         validation = DataSplit("test_temporal", {}, train.inputs)
         dataset = SimpleNamespace(c_env=2, include_time=False, n_individuals=0, plan=object())
@@ -129,9 +134,10 @@ class MethodInterfaceTest(unittest.TestCase):
                 "completed_steps": 2, "best_step": 1,
                 "train_metrics": {}, "eval_metrics": {},
             }),
-            patch.object(ssf, "training_sampler", return_value={}) as sampler,
-            patch.object(ssf, "grid_dataset"),
-            patch.object(ssf.ssf_grid, "build_ssf_grid_artifact", return_value={}),
+            patch.object(ssf, "training_sampler", return_value={"num_candidates": 10}) as sampler,
+            patch.object(ssf, "grid_dataset", return_value=SimpleNamespace(output_hw=(5, 5))) as grid,
+            patch.object(ssf, "make_grid_loader") as make_loader,
+            patch.object(ssf.ssf_grid, "build_ssf_grid_artifact", return_value={}) as predict,
         ):
             method = ssf.linear_method(model_config={}, seed=0, hparams={
                 "lr": .01, "weight_decay": 0., "max_steps": 2,
@@ -143,8 +149,18 @@ class MethodInterfaceTest(unittest.TestCase):
             self.assertFalse(hasattr(method, "runtime_"))
             method.predict(validation)
             method.predict(validation)
+            method.predict(DataSplit("test_individual", {}, train.inputs))
+            method.predict(train)
         self.assertEqual(candidates.call_count, 2)
         sampler.assert_called_once_with(train)
+        self.assertEqual([call.args[0].split_key for call in grid.call_args_list],
+                         ["test_temporal", "test_temporal", "test_individual", "train"])
+        for call in predict.call_args_list:
+            self.assertIs(call.kwargs["feature_adapter"], dataset)
+            self.assertIs(call.kwargs["loader"], make_loader.return_value)
+        for call in make_loader.call_args_list:
+            self.assertFalse(call.kwargs["shuffle"])
+            self.assertEqual(call.kwargs["batch_size"], 112)
 
     def test_runner_owns_saved_predictions_and_reuses_valid_files(self):
         validation = DataSplit("test_temporal", {}, {})

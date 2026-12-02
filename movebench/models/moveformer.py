@@ -489,7 +489,7 @@ def _grid_prediction_payload(
         if not torch.equal(point_id_batch.cpu(), expected.cpu()):
             raise ValueError("MoveFormer grid batch point_id_start order does not match query order")
         log_q_hw, _off_grid_mass = ssf_grid.movement_log_prior_hw(
-            start_bearing_rad=grid_batch["start_bearing_rad"],
+            start_bearing_rad=grid_batch["start_bearing_rad"].to(dtype=torch.float32),
             output_hw=grid_dataset.output_hw,
             pixel_size_m=float(grid_dataset.pixel_size_m),
             sampler_state=train_sampler_state,

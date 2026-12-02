@@ -84,9 +84,15 @@ sharing.assert_not_called()
 
     def test_generic_datasets_do_not_import_deepssf_setup(self):
         self._check_imports(
-            ["movebench.datasets.rasters", "movebench.datasets.step_candidates"],
+            ["movebench.datasets.steps", "movebench.datasets.rasters", "movebench.datasets.step_candidates"],
             ["movebench.models.deepssf", "movebench.datasets.deepssf_gpu",
              "movebench.datasets.deepssf_wds_cache", "ee"],
+        )
+
+    def test_grid_math_does_not_import_dataset_implementations(self):
+        self._check_imports(
+            ["movebench.ssf_grid"],
+            ["movebench.datasets.steps", "movebench.datasets.rasters", "movebench.datasets.step_candidates"],
         )
 
     def test_public_evaluation_does_not_import_study_or_benchmark_execution(self):
@@ -104,6 +110,7 @@ sharing.assert_not_called()
             "movebench.bench.summary",
             "movebench.bench.evaluation.runner",
             "movebench.evaluation",
+            "movebench.datasets.steps",
             "movebench.datasets.rasters",
             "movebench.datasets.step_candidates",
             "movebench.datasets.moveformer",

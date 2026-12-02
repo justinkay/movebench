@@ -6,7 +6,7 @@ import torch
 
 import movebench.ssf_grid as ssf_grid
 from movebench.datasets.points import load_point_ids, training_sampler
-from movebench.datasets.rasters import grid_dataset
+from movebench.datasets.rasters import grid_dataset, make_grid_loader
 from movebench.geometry import LOCAL_GEOMETRY
 
 
@@ -43,11 +43,21 @@ class RandomWalk:
         return self
 
     def predict(self, data):
-        return ssf_grid.build_ssf_grid_artifact(
-            grid_dataset=grid_dataset(data, plan=self.plan_, include_env=False),
-            sampler_state=self.sampler_state_,
-            batch_size=int(self.hparams.get("batch_size", 256)),
+        grid = grid_dataset(data, plan=self.plan_, include_env=False)
+        loader = make_grid_loader(
+            grid,
+            batch_size=ssf_grid.scaled_step_batch_size(
+                batch_size=int(self.hparams.get("batch_size", 256)),
+                train_points_per_step=int(self.sampler_state_["num_candidates"]) + 1,
+                output_hw=grid.output_hw,
+            ),
+            shuffle=False,
             num_workers=int(self.hparams.get("num_workers", 0) or 0),
+            device=torch.device("cpu"),
+        )
+        return ssf_grid.build_ssf_grid_artifact(
+            loader=loader,
+            sampler_state=self.sampler_state_,
             device=torch.device("cpu"),
             model=None,
             feature_adapter=None,
