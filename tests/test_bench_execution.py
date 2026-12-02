@@ -458,6 +458,7 @@ class BenchRegistrationTest(unittest.TestCase):
             patch.object(artifacts, "_study_timescale_readiness", return_value={
                 "available_point_splits": ["test_temporal"], "early_stop_point_split": "test_temporal",
                 "point_ready": True, "train_point_ready": True,
+                "available_step_splits": ["test_temporal"], "step_ready": True,
             }),
             patch.object(artifacts, "_resolve_artifacts_for_run", return_value={"status": "resolved"}),
         ):

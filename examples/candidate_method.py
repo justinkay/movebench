@@ -7,7 +7,7 @@ import torch.nn.functional as F
 
 from movebench import ssf_grid
 from movebench.datasets.rasters import grid_dataset, make_grid_loader
-from movebench.datasets.points import training_steps
+from movebench.datasets.steps import training_steps
 from movebench.datasets.step_candidates import step_candidate_dataset, step_candidate_loader
 from movebench.models.ssf import LinearStepSelect
 from movebench.training import read_checkpoint, save_checkpoint
@@ -77,7 +77,7 @@ class CandidateMethod:
                 step_lengths_m=steps["step_length_m"].to_numpy(),
                 turn_angles_rad=steps["turn_angle_rad"].to_numpy(),
             )
-        grid = grid_dataset(data, plan=self.dataset_.plan, include_env=True)
+        grid = grid_dataset(data, plan=self.dataset_.plan)
         loader = make_grid_loader(
             grid,
             batch_size=ssf_grid.scaled_step_batch_size(

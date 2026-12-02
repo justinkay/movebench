@@ -116,7 +116,6 @@ sharing.assert_not_called()
             "movebench.datasets.moveformer",
             "movebench.datasets.deepssf",
             "movebench.datasets.deepssf_gpu",
-            "movebench.datasets.points",
             "movebench.models.ssf",
             "movebench.models.moveformer",
             "movebench.models.deepssf",

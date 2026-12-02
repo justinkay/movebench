@@ -2,7 +2,7 @@
 
 import torch
 
-from movebench.datasets.points import load_point_ids
+from movebench.datasets.step_candidates import load_point_ids
 
 
 class OriginMethod:

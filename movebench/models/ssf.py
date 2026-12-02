@@ -13,7 +13,7 @@ from torch.utils.data import DataLoader
 
 import movebench.ssf_grid as ssf_grid
 from movebench.datasets.rasters import grid_dataset, make_grid_loader
-from movebench.datasets.points import training_sampler
+from movebench.datasets.steps import training_sampler
 from movebench.datasets.step_candidates import (
     step_candidate_dataset,
     step_candidate_eval_loader,
@@ -370,7 +370,7 @@ class ISSFMethod:
         if self.sampler_state_ is None:
             self.sampler_state_ = training_sampler(self.train_)
         dataset = self._dataset(self.train_)
-        grid = grid_dataset(data, plan=dataset.plan, include_env=True)
+        grid = grid_dataset(data, plan=dataset.plan)
         loader = make_grid_loader(
             grid,
             batch_size=ssf_grid.scaled_step_batch_size(

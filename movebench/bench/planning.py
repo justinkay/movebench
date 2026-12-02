@@ -275,6 +275,19 @@ def _blocked_run(payload, reason, variant_key=None):
     return blocked
 
 
+def _readiness_options(experiment):
+    requirements = {
+        bench_config.METHODS[str(method)]["artifact_requirement"]
+        for method in experiment["methods"]
+    }
+    return {
+        "deepssf_data": str(experiment["deepssf_data"]),
+        "needs_steps": "steps" in requirements,
+        "needs_points": bool(requirements.intersection({"points", "deepssf_cache", "deepssf_gpu"})),
+        "needs_rasters": bool(requirements.intersection({"deepssf_cache", "deepssf_gpu"})),
+    }
+
+
 def expand_experiment(
     experiment: dict[str, object],
     studies_override: list[str] | None = None,
@@ -296,21 +309,20 @@ def expand_experiment(
     local_readiness_map: dict[str, dict[str, object]] = {}
     missing_studies: set[str] = set()
     deepssf_data = str(experiment["deepssf_data"])
+    readiness_options = _readiness_options(experiment)
 
     for study_id in studies:
         for timescale_key in experiment["timescales"]:
             readiness_key = bench_config.stable_payload([
-                experiment["release"], experiment["data_root"], study_id, timescale_key
+                experiment["release"], experiment["data_root"], study_id, timescale_key,
+                readiness_options,
             ])
-            if deepssf_data == "gpu":
-                readiness_key += ":gpu:points"
             readiness = None if readiness_map is None else readiness_map.get(readiness_key)
             if readiness is None:
                 readiness = bench_artifacts._study_timescale_readiness(
                     study_id,
                     str(timescale_key),
-                    deepssf_data=deepssf_data,
-                    needs_points=True,
+                    **readiness_options,
                     **selection,
                 )
                 if readiness_map is not None:
@@ -330,12 +342,7 @@ def expand_experiment(
                             ))
                 continue
             for covariate_set_key in experiment["covariate_sets"]:
-                band_ids = bench_config.resolve_covariate_band_ids(
-                    str(timescale_key),
-                    str(covariate_set_key),
-                    study_id=study_id,
-                    **selection,
-                )
+                band_ids = None
                 timescale = bench_config.resolve_timescale(
                     str(timescale_key),
                     study_id=study_id,
@@ -361,6 +368,18 @@ def expand_experiment(
                     if str(method_key) == "deepssf" and deepssf_data == "gpu":
                         requirement = "deepssf_gpu"
 
+                    if requirement == "steps" and not readiness["step_ready"]:
+                        reason = bench_artifacts._blocked_reason(readiness, method_key=str(method_key))
+                        blocked.extend(
+                            _blocked_run(identity, reason, variant["key"])
+                            for variant in method_variants
+                        )
+                        continue
+                    if band_ids is None:
+                        band_ids = bench_config.resolve_covariate_band_ids(
+                            str(timescale_key), str(covariate_set_key), study_id=study_id, **selection,
+                        )
+
                     if requirement == "deepssf_gpu":
                         band_to_layer = {
                             channel.band_id: channel.layer
@@ -382,7 +401,11 @@ def expand_experiment(
                             )
                             continue
 
-                    if requirement in {"deepssf_cache", "deepssf_gpu"}:
+                    if requirement == "steps":
+                        evaluation_splits = list(readiness["available_step_splits"])
+                        early_stop_split_key = bench_artifacts._preferred_split(evaluation_splits)
+                        runnable = bool(readiness["step_ready"])
+                    elif requirement in {"deepssf_cache", "deepssf_gpu"}:
                         evaluation_splits = list(readiness["available_point_splits"])
                         early_stop_split_key = bench_artifacts._preferred_split(evaluation_splits)
                         runnable = bool(
@@ -622,7 +645,15 @@ def _status_context(
     selection = experiment_data_selection(
         [item["experiment"] for item in expanded_experiments], overrides=data_selection
     )
+    profiles = {
+        bench_config.stable_payload(options): options
+        for options in (_readiness_options(item["experiment"]) for item in expanded_experiments)
+    }
+    if not profiles:
+        options = _readiness_options(bench_config.EXPERIMENT_DEFAULTS)
+        profiles[bench_config.stable_payload(options)] = options
 
+    step_ready_pairs = 0
     ssf_ready_pairs = 0
     raster_ready_pairs = 0
     fully_runnable_pairs = 0
@@ -641,15 +672,45 @@ def _status_context(
         timescale_entries: list[dict[str, object]] = []
         study_has_blocked_pair = False
         for timescale_key in timescales:
-            readiness_key = bench_config.stable_payload([
-                selection["release"], selection["data_root"], study_id, timescale_key
-            ])
-            readiness = readiness_index.get(readiness_key)
-            if readiness is None:
-                readiness = bench_artifacts._study_timescale_readiness(
-                    study_id, timescale_key, **selection
+            checked = []
+            for options in profiles.values():
+                readiness_key = bench_config.stable_payload([
+                    selection["release"], selection["data_root"], study_id, timescale_key, options,
+                ])
+                readiness = readiness_index.get(readiness_key)
+                if readiness is None:
+                    readiness = bench_artifacts._study_timescale_readiness(
+                        study_id, timescale_key, **options, **selection,
+                    )
+                checked.append({**options, **readiness})
+            readiness = dict(checked[0])
+            for kind, option in (
+                ("step", "needs_steps"), ("point", "needs_points"), ("raster", "needs_rasters")
+            ):
+                required = [entry for entry in checked if entry[option]]
+                readiness[option] = bool(required)
+                readiness[f"{kind}_ready"] = bool(required) and all(
+                    entry[f"{kind}_ready"] for entry in required
                 )
+                readiness[f"{kind}_blocked_reasons"] = bench_artifacts._dedupe_reasons(
+                    *(entry.get(f"{kind}_blocked_reasons", []) for entry in required)
+                )
+                splits = [
+                    split for split in readiness.get("held_out_splits", [])
+                    if any(split in entry.get(f"available_{kind}_splits", []) for entry in required)
+                ]
+                readiness[f"available_{kind}_splits"] = splits
+                if kind != "step":
+                    readiness[f"early_stop_{kind}_split"] = bench_artifacts._preferred_split(splits)
+            for key in ("train_point_ready", "train_steps_empty"):
+                readiness[key] = any(entry.get(key, False) for entry in checked)
+            readiness["fully_runnable"] = all(entry["fully_runnable"] for entry in checked)
+            readiness["blocked_reasons"] = bench_artifacts._dedupe_reasons(
+                *(entry["blocked_reasons"] for entry in checked)
+            )
             timescale_entries.append(readiness)
+            if readiness["step_ready"]:
+                step_ready_pairs += 1
             if readiness["point_ready"]:
                 ssf_ready_pairs += 1
             if readiness["raster_ready"]:
@@ -684,6 +745,7 @@ def _status_context(
             "studies": len(study_entries),
             "study_timescale_pairs": sum(len(study["timescales"]) for study in study_entries),
             "blocked_studies": blocked_studies,
+            "step_ready_pairs": step_ready_pairs,
             "ssf_ready_pairs": ssf_ready_pairs,
             "raster_ready_pairs": raster_ready_pairs,
             "fully_runnable_pairs": fully_runnable_pairs,

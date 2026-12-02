@@ -903,7 +903,7 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
         module = self.root / "experiment.py"
         experiment = {
             "name": "main_results", "studies": "mini", "timescales": ["1h"],
-            "covariate_sets": ["all"], "methods": ["baseline_nomove"],
+            "covariate_sets": ["all"], "methods": ["baseline_nomove", "deepssf"],
             "release": "draft", "data_root": str(self.source),
         }
         module.write_text("EXPERIMENT = " + repr(experiment))

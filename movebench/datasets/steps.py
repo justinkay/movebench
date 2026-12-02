@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -10,6 +11,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from movebench.datasets.types import DataSplit
+from movebench.features.points import build_train_sampler, restore_sampler_state
 from movebench.geometry import (
     DEFAULT_OUTPUT_HW,
     LOCAL_GEOMETRY,
@@ -17,10 +19,15 @@ from movebench.geometry import (
     local_xy_m_from_lonlat,
 )
 from movebench.layers.config import FixedStepSpec
+from movebench.ssf_grid import _replay_sampler_state
 from movebench.trajectories import (
     INDIVIDUAL_COL,
+    IntervalStepSupport,
     canonicalize_split_key,
+    fit_train_step_support,
     load_step_rows,
+    load_trajectories_csv,
+    read_prepared_steps,
 )
 
 
@@ -105,6 +112,35 @@ def step_dataset(data: DataSplit) -> StepDataset:
         output_hw=data.metadata["output_hw"],
         prepared_timescale=data.inputs.get("prepared_timescale"),
         selected_splits=data.inputs.get("selected_splits"),
+    )
+
+
+def training_steps(train: DataSplit) -> tuple[IntervalStepSupport, pd.DataFrame]:
+    return fit_train_step_support(
+        load_trajectories_csv(train.inputs["trajectories_path"]),
+        step_spec=train.inputs["plan"].step_spec,
+    )
+
+
+def training_sampler(train: DataSplit) -> dict[str, Any]:
+    timescale = train.inputs.get("prepared_timescale")
+    if timescale is not None:
+        _, _, preparation = read_prepared_steps(
+            train.inputs["study_dir"], timescale=timescale
+        )
+        return restore_sampler_state(preparation["sampler"])
+    support, rows = training_steps(train)
+    if train.inputs["kind"] == "steps":
+        _, state, _ = build_train_sampler(
+            rows, sampler_config=train.inputs["sampler"],
+            step_spec=train.inputs["plan"].step_spec,
+            max_step_len_m_train=support.max_step_length_m,
+        )
+        return state
+    return _replay_sampler_state(
+        train_manifest=train.inputs["point_stores"]["train"]["manifest"],
+        step_lengths_m=rows["step_length_m"].to_numpy(),
+        turn_angles_rad=rows["turn_angle_rad"].to_numpy(),
     )
 
 

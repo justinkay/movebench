@@ -4,7 +4,6 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-import numpy as np
 import torch
 
 from movebench.bench import run
@@ -42,28 +41,22 @@ class MethodInterfaceTest(unittest.TestCase):
         for operation in (sampler, candidates, rasters, sequences, cuda):
             operation.assert_not_called()
 
-    def test_no_move_needs_only_point_ids_and_preserves_order_and_precision(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for ids in ([2**53 + 20, 2**53 + 10], []):
-                with self.subTest(ids=ids):
-                    shared = np.zeros(len(ids), dtype=[("point_id_start", "i8")])
-                    shared["point_id_start"] = ids
-                    np.save(root / "shared.npy", shared)
-                    manifest = SimpleNamespace(n_rows=len(ids), shared={"path": "shared.npy"})
-                    data = DataSplit("test_temporal", {}, {"point_stores": {
-                        "test_temporal": {"store_dir": root, "manifest": manifest},
-                    }})
+    def test_no_move_preserves_step_ids_order_and_precision(self):
+        for ids in ([2**53 + 20, 2**53 + 10], []):
+            with self.subTest(ids=ids):
+                batches = [{"point_id_start": torch.tensor(ids, dtype=torch.int64)}] if ids else []
+                with (
+                    patch.object(baselines, "step_dataset"),
+                    patch.object(baselines, "step_loader", return_value=batches) as loader,
+                ):
+                    data = DataSplit("test_temporal", {}, {})
                     prediction = baselines.NoMove(model_config={}, hparams={}, seed=0).predict(data)
-                    torch.testing.assert_close(
-                        prediction["point_id_start"], torch.tensor(ids, dtype=torch.int64),
-                        rtol=0, atol=0,
-                    )
-                    for field in ("dx_m", "dy_m"):
-                        torch.testing.assert_close(
-                            prediction[field], torch.zeros(len(ids), dtype=torch.float32),
-                            rtol=0, atol=0,
-                        )
+                self.assertFalse(loader.call_args.kwargs["shuffle"])
+                torch.testing.assert_close(
+                    prediction["point_id_start"], torch.tensor(ids, dtype=torch.int64), rtol=0, atol=0,
+                )
+                for field in ("dx_m", "dy_m"):
+                    torch.testing.assert_close(prediction[field], torch.zeros(len(ids)), rtol=0, atol=0)
 
     def test_random_walk_prepares_distribution_once_for_multiple_predictions(self):
         data = DataSplit("train", {}, {"plan": object(), "point_stores": {
@@ -72,8 +65,8 @@ class MethodInterfaceTest(unittest.TestCase):
         state = {"num_candidates": 10}
         with (
             patch.object(baselines, "training_sampler", return_value=state) as sampler,
-            patch.object(baselines, "grid_dataset", return_value=SimpleNamespace(output_hw=(5, 5))) as grid,
-            patch.object(baselines, "make_grid_loader") as make_loader,
+            patch.object(baselines, "step_dataset", return_value=SimpleNamespace(output_hw=(5, 5))) as grid,
+            patch.object(baselines, "step_loader") as make_loader,
             patch.object(baselines.ssf_grid, "build_ssf_grid_artifact", return_value={}) as predict,
         ):
             method = baselines.RandomWalk(model_config={}, hparams={}, seed=0)
@@ -82,8 +75,6 @@ class MethodInterfaceTest(unittest.TestCase):
                 method.predict(DataSplit(split, data.metadata, data.inputs))
         sampler.assert_called_once_with(data)
         self.assertEqual(grid.call_count, 2)
-        for call in grid.call_args_list:
-            self.assertFalse(call.kwargs["include_env"])
         for call in predict.call_args_list:
             self.assertIs(call.kwargs["sampler_state"], state)
             self.assertIs(call.kwargs["loader"], make_loader.return_value)

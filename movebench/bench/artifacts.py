@@ -20,6 +20,7 @@ from movebench.datasets.types import (
     PointStoreInput,
     SharedTrainingData,
     SplitMetadata,
+    StepInputs,
     StudyTrainingData,
     WDSCacheInput,
     WDSInputs,
@@ -38,6 +39,7 @@ from movebench.trajectories import (
     SET_COL,
     canonicalize_split_key,
     fit_interval_step_support,
+    fit_train_step_support,
     load_trajectories_csv,
     select_step_starts_with_support,
 )
@@ -335,6 +337,8 @@ def _study_timescale_readiness(
     *,
     deepssf_data: str = "wds",
     needs_points: bool = True,
+    needs_rasters: bool = True,
+    needs_steps: bool = False,
     release: str | None = None,
     data_root: str | None = None,
 ) -> dict[str, object]:
@@ -345,7 +349,7 @@ def _study_timescale_readiness(
         return {
             "study_id": study_id, "timescale": timescale_key,
             "missing_study": True, "point_ready": False, "raster_ready": False,
-            "fully_runnable": False, "blocked_reasons": [str(exc)],
+            "step_ready": False, "fully_runnable": False, "blocked_reasons": [str(exc)],
         }
     held_out_splits = list(split_info["held_out_splits"])
     if needs_points:
@@ -355,10 +359,8 @@ def _study_timescale_readiness(
             for split in held_out_splits
         }
     else:
-        train_points = {"available": True}
-        held_out_point_states = {
-            split: {"available": True} for split in held_out_splits
-        }
+        train_points = {"available": False}
+        held_out_point_states = {}
     train_steps_empty = bool(
         needs_points
         and split_info["has_train"]
@@ -380,7 +382,10 @@ def _study_timescale_readiness(
     point_splits_available = [
         split for split, state in held_out_point_states.items() if state["available"]
     ]
-    if str(deepssf_data) == "gpu":
+    if not needs_rasters:
+        train_cache = {"available": False}
+        held_out_raster_states = {}
+    elif str(deepssf_data) == "gpu":
         train_cache = _alphaearth_tile_state(study_id, timescale_key, **selection)
         held_out_raster_states = {
             split: train_cache for split in held_out_splits
@@ -402,16 +407,28 @@ def _study_timescale_readiness(
     )
     point_ready = train_point_ready and bool(point_splits_available)
     raster_ready = bool(train_cache["available"]) and bool(raster_splits_available)
-    fully_runnable = point_ready and raster_ready
+    step_state = _step_state(study_id, timescale_key, **selection) if needs_steps else {"counts": {}}
+    step_splits_available = [
+        split for split in held_out_splits if step_state["counts"].get(split, 0) > 0
+    ]
+    train_step_ready = step_state["counts"].get("train", 0) > 0
+    step_ready = train_step_ready and bool(step_splits_available)
+    fully_runnable = (
+        (not needs_points or point_ready) and (not needs_rasters or raster_ready)
+        and (not needs_steps or step_ready)
+    )
 
     point_blocked_reasons: list[str] = []
     raster_blocked_reasons: list[str] = []
+    step_blocked_reasons: list[str] = []
     if not split_info["has_train"]:
-        point_blocked_reasons.append("study has no train split")
-        raster_blocked_reasons.append("study has no train split")
-    if not train_points["available"]:
+        if needs_points:
+            point_blocked_reasons.append("study has no train split")
+        if needs_rasters:
+            raster_blocked_reasons.append("study has no train split")
+    if needs_points and not train_points["available"]:
         point_blocked_reasons.append(str(train_points["reason"]))
-    if not point_splits_available:
+    if needs_points and not point_splits_available:
         point_blocked_reasons.append(
             next(
                 (
@@ -422,9 +439,9 @@ def _study_timescale_readiness(
                 "no held-out point stores available",
             )
         )
-    if not train_cache["available"]:
+    if needs_rasters and not train_cache["available"]:
         raster_blocked_reasons.append(str(train_cache["reason"]))
-    if not raster_splits_available:
+    if needs_rasters and not raster_splits_available:
         raster_blocked_reasons.append(
             next(
                 (
@@ -440,26 +457,41 @@ def _study_timescale_readiness(
             )
         )
 
+    if needs_steps:
+        if "reason" in step_state:
+            step_blocked_reasons.append(step_state["reason"])
+        elif not train_step_ready:
+            step_blocked_reasons.append(f"train split has zero usable {timescale_key} steps")
+        elif not step_splits_available:
+            step_blocked_reasons.append("no held-out forecast steps available")
+
     return {
         "study_id": study_id,
         "timescale": timescale_key,
         "deepssf_data": str(deepssf_data),
+        "needs_points": needs_points,
+        "needs_rasters": needs_rasters,
+        "needs_steps": needs_steps,
         "has_train": bool(split_info["has_train"]),
         "held_out_splits": held_out_splits,
         "available_point_splits": point_splits_available,
         "available_raster_splits": raster_splits_available,
+        "available_step_splits": step_splits_available,
         "early_stop_point_split": _preferred_split(point_splits_available),
         "early_stop_raster_split": _preferred_split(raster_splits_available),
         "train_steps_empty": train_steps_empty,
         "train_point_ready": train_point_ready,
         "point_ready": point_ready,
         "raster_ready": raster_ready,
+        "step_ready": step_ready,
         "fully_runnable": fully_runnable,
         "point_blocked_reasons": point_blocked_reasons,
         "raster_blocked_reasons": raster_blocked_reasons,
+        "step_blocked_reasons": step_blocked_reasons,
         "blocked_reasons": _dedupe_reasons(
             point_blocked_reasons,
             raster_blocked_reasons,
+            step_blocked_reasons,
         ),
     }
 
@@ -481,6 +513,8 @@ def _blocked_reason(
         )
     elif requirement == "points":
         reasons = list(readiness.get("point_blocked_reasons", []))
+    elif requirement == "steps":
+        reasons = list(readiness.get("step_blocked_reasons", []))
     else:
         raise ValueError(f"Unsupported artifact requirement: {requirement!r}")
     return reasons[0] if reasons else "missing prerequisites"
@@ -488,7 +522,7 @@ def _blocked_reason(
 
 def _resolved_splits(
     run_payload: dict[str, object],
-    inputs: PointInputs | WDSInputs | GPUInputs,
+    inputs: StepInputs | PointInputs | WDSInputs | GPUInputs,
     output_hw: tuple[int, int],
 ) -> dict[str, object]:
     metadata: SplitMetadata = {
@@ -505,6 +539,58 @@ def _resolved_splits(
             for split in ["train", *run_payload["evaluation_split_keys"]]
         },
     }
+
+
+def _step_state(
+    study_id: str, timescale_key: str, *,
+    release: str | None = None, data_root: str | None = None,
+) -> dict[str, object]:
+    try:
+        timescale = bench_config.resolve_timescale(
+            timescale_key, study_id=study_id, release=release, data_root=data_root,
+        )
+        directory = paths.study_dir(study_id, release=release, root=data_root)
+        if release is not None:
+            preparation = timescale["preparation"]
+            if preparation["status"] == "unsupported":
+                return {"counts": {}, "reason": f"unsupported {timescale_key}: {preparation['reason']}"}
+            examples = directory / preparation["examples"]
+            if not examples.is_file():
+                raise FileNotFoundError(f"missing saved steps: {examples}")
+            counts = preparation["split_counts"]
+        else:
+            trajectories = load_trajectories_csv(directory / "trajectories.csv")
+            spec = timescale["plan"].step_spec
+            support, train = fit_train_step_support(trajectories, step_spec=spec)
+            counts = {"train": len(train)}
+            for split, source in trajectories.groupby(SET_COL):
+                if split != "train":
+                    counts[split] = len(select_step_starts_with_support(
+                        source, step_time_s=spec.step_time_s, gap_q=spec.gap_q, support=support,
+                    ))
+        return {"counts": counts}
+    except (OSError, ValueError, KeyError) as exc:
+        return {"counts": {}, "reason": f"unavailable forecast steps: {exc}"}
+
+
+def _resolve_step_artifacts(run_payload, *, timescale):
+    selection = {"release": run_payload.get("release"), "data_root": run_payload.get("data_root")}
+    state = _step_state(str(run_payload["study_id"]), str(run_payload["timescale"]), **selection)
+    if "reason" in state:
+        return {"status": "blocked", "reason": state["reason"]}
+    for split in ["train", *run_payload["evaluation_split_keys"]]:
+        if state["counts"].get(split, 0) == 0:
+            return {"status": "blocked", "reason": f"no forecast steps for {split}"}
+    directory = paths.study_dir(
+        str(run_payload["study_id"]), release=selection["release"], root=selection["data_root"],
+    )
+    inputs: StepInputs = {
+        "kind": "steps", "study_dir": directory, "trajectories_path": directory / "trajectories.csv",
+        "plan": timescale["plan"], "sampler": timescale["sampler"],
+    }
+    if selection["release"] is not None:
+        inputs["prepared_timescale"] = str(run_payload["timescale"])
+    return _resolved_splits(run_payload, inputs, timescale["output_hw"])
 
 
 def _resolve_point_artifacts(
@@ -1017,7 +1103,9 @@ def _resolve_artifacts_for_run(run_payload: dict[str, object]) -> dict[str, obje
     requirement = str(
         run_payload.get("artifact_requirement", method["artifact_requirement"])
     )
-    if requirement == "points":
+    if requirement == "steps":
+        resolved = _resolve_step_artifacts(run_payload, timescale=timescale)
+    elif requirement == "points":
         resolved = _resolve_point_artifacts(
             run_payload,
             method=method,

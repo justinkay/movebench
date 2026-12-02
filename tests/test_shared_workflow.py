@@ -38,9 +38,14 @@ class SharedWorkflowTest(unittest.TestCase):
             "available_point_splits": ["test_temporal"],
             "early_stop_point_split": "test_temporal", "train_point_ready": True,
             "point_ready": True, "point_blocked_reasons": [],
+            "available_step_splits": ["test_temporal"], "step_ready": True,
         }))
         self.enterContext(patch.object(
             artifacts, "_resolve_point_artifacts",
+            side_effect=lambda payload, **kwargs: artifacts._resolved_splits(payload, {}, (3, 3)),
+        ))
+        self.enterContext(patch.object(
+            artifacts, "_resolve_step_artifacts",
             side_effect=lambda payload, **kwargs: artifacts._resolved_splits(payload, {}, (3, 3)),
         ))
         self.enterContext(patch.object(evaluation, "_evaluation_inputs", side_effect=

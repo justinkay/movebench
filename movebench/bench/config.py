@@ -52,7 +52,7 @@ TIMESCALES: dict[str, dict[str, object]] = {
 METHODS: dict[str, dict[str, object]] = {
     "baseline_nomove": {
         "key": "baseline_nomove",
-        "artifact_requirement": "points",
+        "artifact_requirement": "steps",
         "requires_normalization_stats": False,
         "implementation": "movebench.models.baselines:NoMove",
         "fit_reuse": "rebuild",
@@ -62,7 +62,7 @@ METHODS: dict[str, dict[str, object]] = {
     },
     "baseline_randomwalk": {
         "key": "baseline_randomwalk",
-        "artifact_requirement": "points",
+        "artifact_requirement": "steps",
         "requires_normalization_stats": False,
         "implementation": "movebench.models.baselines:RandomWalk",
         "fit_reuse": "rebuild",

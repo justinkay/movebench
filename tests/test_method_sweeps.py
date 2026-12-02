@@ -13,7 +13,7 @@ import movebench.models.moveformer as moveformer_model
 import movebench.bench.artifacts as bench_artifacts
 import movebench.bench.planning as bench_planning
 from movebench.datasets.types import DataSplit
-from movebench.models.moveformer import build_moveformer_selection_model
+from movebench.models.moveformer import build_moveformer
 
 
 class MethodSweepTest(unittest.TestCase):
@@ -237,8 +237,8 @@ class MethodSweepTest(unittest.TestCase):
 
 class MoveFormerConfigurationTest(unittest.TestCase):
     def test_builder_applies_architecture_and_context_settings(self):
-        baseline = build_moveformer_selection_model(cov_dim=4)
-        compact = build_moveformer_selection_model(
+        baseline = build_moveformer(cov_dim=4)
+        compact = build_moveformer(
             cov_dim=4,
             depth=2,
             heads=4,
@@ -314,7 +314,7 @@ class MoveFormerConfigurationTest(unittest.TestCase):
             patch.object(moveformer_model, "sequence_loader", return_value=object()),
             patch.object(
                 moveformer_model,
-                "build_moveformer_selection_model",
+                "build_moveformer",
                 return_value=model,
             ) as build_model,
             patch.object(

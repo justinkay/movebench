@@ -64,7 +64,7 @@ class PublicStepLoaderTest(unittest.TestCase):
             "movebench.trajectories.select_step_starts_with_support",
             "movebench.features.points.build_train_sampler",
             "movebench.datasets.rasters.LayerIO",
-            "movebench.datasets.points.PointStoreReader",
+            "movebench.datasets.step_candidates.PointStoreReader",
         ):
             self.enterContext(patch(target, side_effect=AssertionError(target)))
 
@@ -857,7 +857,7 @@ class PublicRasterLoaderTest(unittest.TestCase):
                 method.sampler_state_ = {"num_candidates": 2, "gamma_used": True, "gamma_params": (2.3, 0., 170.),
                                          "vonmises_used": True, "vonmises_params": (1.2, .3, 1.)}
                 method.model_ = ssf.LinearStepSelect(features.c_env, include_time=include_time)
-                grid = rasters.grid_dataset(test, plan=features.plan, include_env=True)
+                grid = rasters.grid_dataset(test, plan=features.plan)
                 batch = grid.collate(range(len(grid)))
                 lengths, angles = ssf_grid.movement_features_flat(
                     start_bearing_rad=batch["start_bearing_rad"].float(),

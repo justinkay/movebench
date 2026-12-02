@@ -577,7 +577,7 @@ class MoveFormerFullMethodTest(unittest.TestCase):
                 ),
                 patch.object(
                     moveformer_model,
-                    "build_moveformer_selection_model",
+                    "build_moveformer",
                     return_value=torch.nn.Linear(1, 1),
                 ),
                 patch.object(moveformer_model, "_MoveFormerRuntime", _FakeRuntime),
@@ -747,7 +747,7 @@ class MoveFormerFullMethodTest(unittest.TestCase):
                 ),
                 patch.object(
                     moveformer_model,
-                    "build_moveformer_selection_model",
+                    "build_moveformer",
                     return_value=model,
                 ),
                 patch.object(moveformer_model.MoveFormerMethod, "predict") as predict,

@@ -263,6 +263,7 @@ def _filter_status_snapshot_by_studies(
         if study["study_id"] in studies
     ]
     blocked_studies = 0
+    step_ready_pairs = 0
     ssf_ready_pairs = 0
     raster_ready_pairs = 0
     fully_runnable_pairs = 0
@@ -274,6 +275,8 @@ def _filter_status_snapshot_by_studies(
         study["timescales"] = timescales
         study_timescale_pairs += len(timescales)
         for readiness in timescales:
+            if bool(readiness.get("step_ready")):
+                step_ready_pairs += 1
             if bool(readiness.get("point_ready")):
                 ssf_ready_pairs += 1
             if bool(readiness.get("raster_ready")):
@@ -290,6 +293,7 @@ def _filter_status_snapshot_by_studies(
         "studies": int(len(filtered_studies)),
         "study_timescale_pairs": int(study_timescale_pairs),
         "blocked_studies": int(blocked_studies),
+        "step_ready_pairs": int(step_ready_pairs),
         "ssf_ready_pairs": int(ssf_ready_pairs),
         "raster_ready_pairs": int(raster_ready_pairs),
         "fully_runnable_pairs": int(fully_runnable_pairs),
@@ -776,7 +780,7 @@ def build_current_summary_payload(
         blocked_timescales = [
             dict(readiness)
             for readiness in study_entry.get("timescales", [])
-            if list(readiness.get("blocked_reasons", []))
+            if (readiness.get("point_blocked_reasons") or readiness.get("raster_blocked_reasons"))
             and not readiness.get("missing_study")
         ]
         if not blocked_timescales:

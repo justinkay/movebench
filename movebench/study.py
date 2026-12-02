@@ -768,7 +768,7 @@ class Study:
             mode="steps",
             prepared_timescale=timescale if self.release is not None else None,
         )
-        dataset = rasters.StepRasterDataset(reader, include_env=True)
+        dataset = rasters.StepRasterDataset(reader)
         if shuffle is None:
             shuffle = split == "train"
         return rasters.make_grid_loader(

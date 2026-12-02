@@ -268,6 +268,15 @@ def step_candidate_dataset(
     )
 
 
+def load_point_ids(data: DataSplit) -> torch.Tensor:
+    store = data.inputs["point_stores"][data.split_key]
+    with PointStoreReader(store_dir=store["store_dir"], manifest=store["manifest"]) as reader:
+        shared = reader.load_shared_rows(
+            keys=["point_id_start"], row_idxs=torch.arange(reader.n_rows),
+        )
+    return shared["point_id_start"].to(dtype=torch.int64).cpu()
+
+
 def _base_dataset(ds):
     return ds.dataset if isinstance(ds, Subset) else ds
 

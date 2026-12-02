@@ -39,7 +39,7 @@ from movebench.lib.moveformer.geo_transformers.models.any_horizon_forecast_trans
 from movebench.training import Runtime, TrainerConfig, fit_or_restore, read_checkpoint
 
 
-def build_moveformer_selection_model(
+def build_moveformer(
     *,
     cov_dim: int,
     depth: int = 6,
@@ -705,7 +705,7 @@ class MoveFormerMethod:
         print("Moveformer train dataset length", len(train_dataset))
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model = build_moveformer_selection_model(
+        model = build_moveformer(
             cov_dim=int(train_dataset.cov_dim),
             max_len=max_len,
             **method_model,
@@ -789,7 +789,7 @@ class MoveFormerMethod:
             taxon_embedding=self.taxon_,
             lazy_rows=False,
         )
-        grid = grid_dataset(data, plan=prediction_dataset.plan, include_env=True)
+        grid = grid_dataset(data, plan=prediction_dataset.plan)
         step_batch_size = ssf_grid.scaled_step_batch_size(
             batch_size=batch_size,
             train_points_per_step=max(1, int(prediction_dataset.num_candidates_total)),
@@ -922,7 +922,7 @@ class SharedMoveFormerTrainer:
         }
 
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model = build_moveformer_selection_model(
+        model = build_moveformer(
             cov_dim=int(cov_dim),
             taxon_dim=int(taxon_dim),
             max_len=int(hparams["max_len"]),
@@ -995,7 +995,7 @@ class SharedMoveFormerScorer(MoveFormerMethod):
 
         checkpoint = read_checkpoint(restore_from)
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model = build_moveformer_selection_model(
+        model = build_moveformer(
             cov_dim=int(train_dataset.cov_dim),
             taxon_dim=int(taxon.shape[0]),
             max_len=int(self.hparams["max_len"]),

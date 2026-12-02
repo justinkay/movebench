@@ -14,7 +14,7 @@ import yaml
 from movebench.bench import artifacts, config
 from movebench import evaluation as scoring, trajectories
 from movebench.bench.evaluation import runner as evaluation
-from movebench.datasets import deepssf_gpu, points
+from movebench.datasets import deepssf_gpu, steps
 from movebench.datasets.rasters import StepRasterDataset
 from movebench.datasets.types import DataSplit
 from movebench.features.points import restore_sampler_state
@@ -99,7 +99,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
             "movebench.trajectories.select_step_starts_with_support",
             "movebench.datasets.deepssf_gpu.fit_interval_step_support",
             "movebench.datasets.deepssf_gpu.select_step_starts_with_support",
-            "movebench.datasets.points.training_steps",
+            "movebench.datasets.steps.training_steps",
             "movebench.features.points.build_train_sampler",
         ):
             self.enterContext(patch(target, side_effect=AssertionError(target)))
@@ -119,7 +119,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
                     output_hw=(5, 5), prepared_timescale="1h",
                 )[split]
                 pd.testing.assert_frame_equal(cpu.rasters.step_starts_df, expected, check_exact=True)
-                grid = StepRasterDataset(cpu.rasters, include_env=False)
+                grid = StepRasterDataset(cpu.rasters)
                 self.assertEqual(
                     list(moveformer._grid_step_rows_by_point_id(grid)),
                     expected["point_id_start"].tolist(),
@@ -182,7 +182,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
         manifest_path.write_text(json.dumps(manifest))
         readers = (
             lambda: self.study.deepssf_dataset(normalize=False),
-            lambda: points.training_sampler(self.train),
+            lambda: steps.training_sampler(self.train),
             lambda: deepssf_gpu.build_deepssf_gpu_datasets(
                 study_id="fixture", trajectories_path=self.study.trajectories_path,
                 plan=self.plan, splits=["train"], catalog=self.catalog,
@@ -207,7 +207,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
         inputs = {key: value for key, value in self.inputs.items() if key != "prepared_timescale"}
         inputs["study_dir"] = unversioned.study_dir
         inputs["trajectories_path"] = unversioned.trajectories_path
-        state = points.training_sampler(DataSplit("train", self.metadata, inputs))
+        state = steps.training_sampler(DataSplit("train", self.metadata, inputs))
         expected = restore_sampler_state(self.record["sampler"])
         np.testing.assert_array_equal(state["valid_lengths"], expected["valid_lengths"])
         np.testing.assert_array_equal(state["valid_turns"], expected["valid_turns"])

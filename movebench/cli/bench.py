@@ -34,6 +34,7 @@ def _render_status_text(snapshot: dict[str, object]) -> str:
     lines = [
         f"Studies: {counts['studies']}",
         f"Blocked studies: {counts['blocked_studies']}",
+        f"Steps-ready pairs: {counts.get('step_ready_pairs', 0)}",
         f"SSF-ready pairs: {counts['ssf_ready_pairs']}",
         f"deepSSF-cache-ready pairs: {counts['raster_ready_pairs']}",
         f"Fully runnable pairs: {counts['fully_runnable_pairs']}",
@@ -44,6 +45,8 @@ def _render_status_text(snapshot: dict[str, object]) -> str:
     for study in snapshot["studies"]:
         for readiness in study["timescales"]:
             parts: list[str] = []
+            if readiness.get("step_ready"):
+                parts.append("steps-ready")
             if readiness["point_ready"]:
                 parts.append("ssf-ready")
             if readiness["raster_ready"]:

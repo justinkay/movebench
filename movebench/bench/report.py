@@ -572,6 +572,8 @@ def _render_study_readiness(status_snapshot: dict[str, object]) -> str:
     for study in status_snapshot.get("studies", []):
         for readiness in study.get("timescales", []):
             parts: list[str] = []
+            if readiness.get("step_ready"):
+                parts.append("steps-ready")
             if readiness.get("point_ready"):
                 parts.append("SSF-ready")
             if readiness.get("raster_ready"):

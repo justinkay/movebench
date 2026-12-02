@@ -534,11 +534,10 @@ class StepRasterDataset(Dataset):
 
     geometry = LOCAL_GEOMETRY
 
-    def __init__(self, rasters: RasterDataset, *, include_env: bool) -> None:
+    def __init__(self, rasters: RasterDataset) -> None:
         if getattr(rasters, "mode", None) != "steps":
             raise ValueError("StepRasterDataset requires RasterDataset(mode='steps')")
         self.rasters = rasters
-        self.include_env = bool(include_env)
         self.output_hw = tuple(int(v) for v in rasters.output_hw)
         self.pixel_size_m = float(rasters.pixel_size_m)
         self.step_time_s = int(rasters.plan.step_spec.step_time_s)
@@ -553,26 +552,22 @@ class StepRasterDataset(Dataset):
 
     def collate(self, indices):
         idxs = [int(idx) for idx in indices]
-        env = None
-        valid = None
-        target = None
-        if self.include_env:
-            env_rows = []
-            valid_rows = []
-            target_rows = []
-            for idx in idxs:
-                env_i, valid_i, target_i, _xfm, _crs = self.rasters[idx]
-                env_rows.append(env_i)
-                valid_rows.append(valid_i)
-                target_rows.append(target_i)
-            env = torch.stack(env_rows, dim=0)
-            valid = torch.stack(valid_rows, dim=0)
-            target = torch.stack(target_rows, dim=0)
+        env_rows = []
+        valid_rows = []
+        target_rows = []
+        for idx in idxs:
+            env_i, valid_i, target_i, _xfm, _crs = self.rasters[idx]
+            env_rows.append(env_i)
+            valid_rows.append(valid_i)
+            target_rows.append(target_i)
         batch = {
             key: [value[idx] for idx in idxs] if isinstance(value, list) else value[idxs]
             for key, value in self._step_fields.items()
         }
-        batch.update(env=env, valid=valid, target_hw=target)
+        batch.update(
+            env=torch.stack(env_rows), valid=torch.stack(valid_rows),
+            target_hw=torch.stack(target_rows),
+        )
         return batch
 
 
@@ -596,9 +591,7 @@ def make_grid_loader(
     )
 
 
-def grid_dataset(
-    data: DataSplit, *, plan: LayerPlan, include_env: bool
-) -> StepRasterDataset:
+def grid_dataset(data: DataSplit, *, plan: LayerPlan) -> StepRasterDataset:
     rasters = RasterDataset(
         study_dir=data.inputs["study_dir"],
         trajectories_path=data.inputs["trajectories_path"],
@@ -606,11 +599,11 @@ def grid_dataset(
         plan=plan,
         sampler_config=data.inputs["sampler"],
         output_hw=data.metadata["output_hw"],
-        normalize=include_env,
+        normalize=True,
         mode="steps",
         prepared_timescale=data.inputs.get("prepared_timescale"),
         selected_splits=selected_splits_from_manifest(
             data.inputs["point_stores"][data.split_key]["manifest"]
         ),
     )
-    return StepRasterDataset(rasters, include_env=include_env)
+    return StepRasterDataset(rasters)
