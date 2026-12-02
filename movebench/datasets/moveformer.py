@@ -11,7 +11,6 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from movebench.datasets.ssf import _subset_plan_env_channels
 from movebench.datasets.types import DataSplit
 from movebench.features.config import SamplerConfig
 from movebench.features.normalization import (
@@ -25,6 +24,7 @@ from movebench.features.points import (
 )
 from movebench.geometry import local_xy_m_from_lonlat
 from movebench.layers.plan import LayerPlan
+from movebench.layers.selection import subset_plan
 from movebench.lib.moveformer.geo_transformers.training_utils import (
     collate_sequence_dicts,
 )
@@ -254,10 +254,8 @@ class MoveFormerPointStoreDataset(Dataset):
         if self._taxon_embedding.ndim != 1:
             raise ValueError("taxon_embedding must be one-dimensional")
 
-        _indices, self.plan = _subset_plan_env_channels(
-            plan,
-            subset_env_layers=None,
-            subset_band_ids=subset_band_ids,
+        _indices, self.plan = subset_plan(
+            plan, plan.band_ids_in_order() if subset_band_ids is None else subset_band_ids
         )
         self.cov_dim = int(self.plan.num_channels())
         self._band_ids = self.plan.band_ids_in_order()

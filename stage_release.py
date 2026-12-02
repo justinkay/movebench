@@ -16,8 +16,9 @@ from movebench.features.points import build_train_sampler, serialize_sampler_sta
 from movebench.geometry import LOCAL_GEOMETRY
 from movebench.layers import REGISTRY
 from movebench.layers.config import load_layers_config
+from movebench.layers.selection import selection_tokens
 from movebench.release import load_release
-from movebench.study import normalize_split_keys, selection_tokens
+from movebench.study import normalize_split_keys
 from movebench.trajectories import (
     SET_COL,
     fit_train_step_support,

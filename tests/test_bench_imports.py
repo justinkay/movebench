@@ -5,6 +5,13 @@ from pathlib import Path
 
 
 class BenchmarkImportsTest(unittest.TestCase):
+    def test_layer_selection_does_not_import_study_benchmark_or_downloads(self):
+        self._check_imports(
+            ["movebench.layers.selection"],
+            ["movebench.study", "movebench.bench.config", "movebench.layers.download",
+             "movebench.layers.download_zip", "torch", "ee"],
+        )
+
     def test_study_and_cli_import_without_earth_engine(self):
         modules = ["movebench.study", "movebench.download_reports", "movebench.cli.main"]
         for order in (modules, list(reversed(modules))):

@@ -13,6 +13,7 @@ from movebench.features.config import load_sampler_config
 from movebench.features.points import resolve_sampler_hash
 from movebench.geometry import LOCAL_GEOMETRY
 from movebench.layers.config import load_layers_config
+from movebench.layers.selection import COVARIATE_SETS, select_band_ids
 from movebench.study import MARINE_STUDIES, is_named_study_set
 
 EXPERIMENT_DEFAULTS: dict[str, object] = {
@@ -46,41 +47,6 @@ TIMESCALES: dict[str, dict[str, object]] = {
         ("1d", 86400),
         ("7d", 604800),
     )
-}
-
-COVARIATE_SETS: dict[str, dict[str, object]] = {
-    "all": {
-        "key": "all",
-        "selection": "all",
-    },
-    "all_environmental": {
-        "key": "all_environmental",
-        "selection": "exclude_layers",
-        "exclude_layers": ["alphaearth_embeddings"],
-    },
-    "alphaearth_only": {
-        "key": "alphaearth_only",
-        "selection": "include_layers",
-        "include_layers": ["alphaearth_embeddings"],
-    },
-    "alphaearth_and_marine": {
-        "key": "alphaearth_and_marine",
-        "selection": "mixed",
-        "include_layers": [
-            "alphaearth_embeddings",
-            "bathymetry",
-            "dist_shore",
-            "sst_30d",
-            "chlorophyll_30d",
-            "hycom_surface_current",
-        ],
-    },
-    "lite": {
-        "key": "lite",
-        "selection": "study_specific_band_ids",
-        "default_band_ids": ["landsat_ndvi.NDVI", "dem.elevation"],
-        "marine_band_ids": ["bathymetry.deptho", "chlorophyll_30d.chlor_a_mean"],
-    },
 }
 
 METHODS: dict[str, dict[str, object]] = {
@@ -548,66 +514,14 @@ def resolve_covariate_band_ids(
     release: str | None = None,
     data_root: str | None = None,
 ) -> list[str]:
-    try:
-        covariate_set = COVARIATE_SETS[str(covariate_set_key)]
-    except KeyError as e:
-        raise KeyError(f"Unknown covariate set: {covariate_set_key!r}") from e
-
+    if str(covariate_set_key) not in COVARIATE_SETS:
+        raise KeyError(f"Unknown covariate set: {covariate_set_key!r}")
     timescale = resolve_timescale(
         timescale_key, study_id=study_id, release=release, data_root=data_root
     )
-    all_band_ids = list(timescale["all_band_ids"])
-    band_to_layer = {
-        channel.band_id: channel.layer for channel in timescale["plan"].channels
-    }
-
-    selection = str(covariate_set["selection"])
-    if selection == "all":
-        selected = all_band_ids
-    elif selection == "exclude_layers":
-        excluded = {str(layer) for layer in covariate_set.get("exclude_layers", [])}
-        selected = [
-            band_id
-            for band_id in all_band_ids
-            if band_to_layer[band_id] not in excluded
-        ]
-    elif selection == "include_layers":
-        included = {str(layer) for layer in covariate_set.get("include_layers", [])}
-        selected = [
-            band_id
-            for band_id in all_band_ids
-            if band_to_layer[band_id] in included
-        ]
-    elif selection == "mixed":
-        included_layers = {
-            str(layer) for layer in covariate_set.get("include_layers", [])
-        }
-        included_band_ids = {
-            str(band_id) for band_id in covariate_set.get("include_band_ids", [])
-        }
-        selected = [
-            band_id
-            for band_id in all_band_ids
-            if band_id in included_band_ids or band_to_layer[band_id] in included_layers
-        ]
-    elif selection == "study_specific_band_ids":
-        requested_band_ids = (
-            covariate_set.get("marine_band_ids", [])
-            if timescale["marine"]
-            else covariate_set.get("default_band_ids", [])
-        )
-        included_band_ids = {str(band_id) for band_id in requested_band_ids}
-        selected = [band_id for band_id in all_band_ids if band_id in included_band_ids]
-    else:
-        raise ValueError(
-            f"Unsupported covariate selection mode={selection!r} for {covariate_set_key!r}"
-        )
-
-    if not selected:
-        raise ValueError(
-            f"Covariate set {covariate_set_key!r} resolved to zero bands for {timescale_key!r}"
-        )
-    return selected
+    return select_band_ids(
+        timescale["plan"], str(covariate_set_key), marine=timescale["marine"]
+    )
 
 
 def stable_payload(payload: object) -> str:

@@ -31,6 +31,7 @@ from movebench.bench import artifacts, config, planning, report, results, summar
 from movebench.cli.main import main
 from movebench.cli.slurm import bench as slurm_bench
 from movebench.datasets.deepssf_gpu import ALPHAEARTH_LAYER, AlphaEarthCatalog
+from movebench.datasets.ssf import iSSFDataset
 from movebench.features.config import SamplerConfig
 from movebench.features.manifest import PointFeatureManifest, read_manifest, write_manifest
 from movebench.features.points import (
@@ -38,6 +39,7 @@ from movebench.features.points import (
     _empty_shared_array,
     _layer_store_meta,
     point_store_dir,
+    point_store_train_stats_path,
     resolve_sampler_hash,
 )
 from movebench.geometry import LOCAL_GEOMETRY
@@ -101,7 +103,9 @@ class HostedFiles:
         return response
 
 
-class ReleaseDownloadTest(unittest.TestCase):
+class ReleaseDownloadFixture(unittest.TestCase):
+    marine = False
+
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
@@ -117,7 +121,7 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.sampler_hash = resolve_sampler_hash(self.sampler)
         definition = {
             "release": "draft", "status": "draft", "studies": ["land", "raw-only"],
-            "named_sets": {"mini": ["land"], "marine": []}, "timescales": {},
+            "named_sets": {"mini": ["land"], "marine": ["land"] if self.marine else []}, "timescales": {},
             "splits": ["train", "test_temporal", "test_individual"],
             "sampler_config": "sampler.yaml", "publication_url": self.base,
             "shared_sources": {}, "layer_definitions": {},
@@ -137,10 +141,15 @@ class ReleaseDownloadTest(unittest.TestCase):
         raster_members = {"land/trajectories.csv": "obsolete", "land/manifest.json": "obsolete"}
         for interval in ("1h", "12h", "7d"):
             config = {
-                "layers": ["dem", "slope", "landsat_ndvi", "modis_lc", "hii", "bioclim", ALPHAEARTH_LAYER],
+                "layers": ["dem", "slope", "landsat_ndvi", "landsat_ndsi", "landsat_ndwi",
+                           "landsat_evi", "landsat_bai", "landsat_lst", "modis_lc", "hii",
+                           "bioclim", ALPHAEARTH_LAYER],
                 "raster_params": {"buffer": {"step_time": interval}},
                 "chip_groups": {"high_res": {"layers": ["landsat"], "target_scale_m": 30.}},
             }
+            if self.marine:
+                config["layers"].extend(["bathymetry", "chlorophyll_30d"])
+                config["chip_groups"]["marine"] = {"layers": ["chlorophyll_30d"], "target_scale_m": 4000.}
             filename = f"layers-{interval}.yaml"
             (self.draft / filename).write_text(yaml.safe_dump(config))
             definition["timescales"][interval] = {"layers_config": filename, "marine_layers_config": filename}
@@ -190,10 +199,14 @@ class ReleaseDownloadTest(unittest.TestCase):
                     }))
             prefix = f"old-land/rasters/{plan.rasters_hash}"
             raster_members[f"{prefix}/chips_meta.json"] = "{}"
-            for point in (1, 2, 3):
-                raster_members[f"{prefix}/chips/high_res/{point:05d}.tif"] = tiff_bytes(len(REGISTRY.get("landsat").bands))
-            for layer, years in (("dem", [None]), ("modis_lc", [2020, 2022]),
-                                 (ALPHAEARTH_LAYER, [2020, 2022])):
+            for group, settings in plan.chip_groups.items():
+                count = sum(len(REGISTRY.get(layer).bands) for layer in settings["layers"])
+                for point in (1, 2, 3):
+                    raster_members[f"{prefix}/chips/{group}/{point:05d}.tif"] = tiff_bytes(count)
+            tile_layers = [("dem", [None]), ("modis_lc", [2020, 2022]), (ALPHAEARTH_LAYER, [2020, 2022])]
+            if self.marine:
+                tile_layers.append(("bathymetry", [None]))
+            for layer, years in tile_layers:
                 for year in years:
                     suffix = "" if year is None else f"_{year}"
                     tiles = []
@@ -253,6 +266,152 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.enterContext(patch("movebench.layers.download_zip.requests.Session", return_value=self.host))
         self.installed = self.destination / "releases/1.0.0/studies/land"
         self.options = {"release": "1.0.0", "studies": "mini", "data_root": self.destination}
+
+
+class ReleaseDownloadTest(ReleaseDownloadFixture):
+    def test_aliases_and_presets_download_the_same_canonical_files(self):
+        cases = [
+            (self.plans["1h"].layers_in_order, ({}, {"layers": "all"}, {"layers": ["all"]})),
+            (["dem", "landsat_ndvi"], ({"layers": "lite"}, {"layers": ["lite"]},
+                                      {"layers": "ndvi,dem,landsat_ndvi"},
+                                      {"layers": ["ndvi,dem", "lite"]})),
+            *[([f"landsat_{alias}"], ({"layers": alias},))
+              for alias in ("ndvi", "ndsi", "ndwi", "evi", "bai", "lst")],
+        ]
+        for kind in ("points", "rasters"):
+            for number, (canonical, variants) in enumerate(cases):
+                expected = None
+                for variant, selection in enumerate(({"layers": canonical}, *variants)):
+                    with self.subTest(kind=kind, selection=selection):
+                        destination = self.root / f"{kind}-{number}-{variant}"
+                        self.assertEqual(download_release(
+                            **{**self.options, "data_root": destination}, kind=kind,
+                            timescales="1h", splits="test_temporal", **selection,
+                        ), 0, self.output.getvalue())
+                        installed = destination / "releases/1.0.0/studies/land"
+                        actual = {path.relative_to(installed).as_posix(): path.read_bytes()
+                                  for path in installed.rglob("*") if path.is_file()
+                                  and ".movebench_zip_download" not in path.parts}
+                        if expected is None:
+                            expected = actual
+                        else:
+                            self.assertEqual(actual, expected)
+
+    def test_cli_omitted_layers_and_list_presets(self):
+        self.enterContext(patch.dict(os.environ))
+        for kind in ("points", "rasters"):
+            for number, layers in enumerate(([], ["--layers", "all"], ["--layers", "lite"])):
+                with self.subTest(kind=kind, layers=layers):
+                    destination = self.root / f"cli-{kind}-{number}"
+                    self.assertEqual(main([
+                        "download", kind, "--release", "1.0.0", "--studies", "land",
+                        "--data-root", str(destination), "--timescales", "1h",
+                        "--splits", "test_temporal", *layers,
+                    ]), 0, self.output.getvalue())
+                    installed = destination / "releases/1.0.0/studies/land"
+                    if kind == "points":
+                        store = point_store_dir(study_dir=installed, split="test_temporal",
+                                                rasters_hash=self.plans["1h"].rasters_hash,
+                                                sampler_hash=self.sampler_hash)
+                        expected = {"dem", "landsat_ndvi"} if number == 2 else set(self.plans["1h"].layers_in_order)
+                        self.assertEqual(set(read_manifest(store / "manifest.json").layers), expected)
+                    else:
+                        tiles = installed / "rasters" / self.plans["1h"].rasters_hash / "tiles"
+                        expected = {"dem"} if number == 2 else {"dem", "modis_lc", ALPHAEARTH_LAYER}
+                        self.assertEqual({path.name for path in tiles.iterdir()}, expected)
+
+    def test_empty_environmental_selection_is_rejected_and_trajectories_are_unchanged(self):
+        for layers in (None, [], "", [" , "]):
+            for kind in ("points", "rasters"):
+                for timescales in ("1h", "7d"):
+                    with self.subTest(layers=layers, kind=kind, timescales=timescales), self.assertRaisesRegex(ValueError, "nonempty"):
+                        download_release(**self.options, kind=kind, layers=layers, timescales=timescales)
+            self.assertEqual(download_release(**self.options, kind="trajectories", layers=layers), 0)
+        self.assertFalse((self.installed / "points").exists())
+        self.assertFalse((self.installed / "rasters").exists())
+
+    def test_configured_missing_layers_do_not_fall_back_to_installed_layers(self):
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h", layers="dem"), 0)
+        url = self.base + "1.0.0/files/land.csv.gz"
+        rows = gzip.decompress(self.host.files[url]).decode().splitlines(keepends=True)
+        self.host.files[url] = gzip.compress("".join(row for row in rows if "landsat_ndvi.env.npy" not in row).encode())
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h", layers="all"), 2)
+        self.assertIn("landsat_ndvi.env.npy", self.output.getvalue())
+
+    def test_raster_download_requires_indexes_but_allows_empty_coverage(self):
+        url = self.base + "1.0.0/files/land.csv.gz"
+        rows = gzip.decompress(self.host.files[url]).decode().splitlines(keepends=True)
+        prefix = f"rasters/{self.plans['1h'].rasters_hash}/tiles/dem/"
+        with zipfile.ZipFile(io.BytesIO(self.host.files[self.old_url])) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        members[f"old-land/{prefix}index.json"] = json.dumps({"tiles": []})
+        self.host.files[self.old_url] = zip_bytes(members)
+        for number, (layers, removed, status) in enumerate((
+            ("lite", "", 2), ("slope", "", 2),
+            ("lite", "index.json", 2), ("lite", "tile_", 0),
+        )):
+            with self.subTest(layers=layers, removed=removed):
+                self.host.files[url] = gzip.compress("".join(
+                    row for row in rows if prefix + removed not in row
+                ).encode())
+                self.output.seek(0)
+                self.output.truncate()
+                self.assertEqual(download_release(
+                    **{**self.options, "data_root": self.root / f"missing-{number}"},
+                    kind="rasters", timescales="1h", layers=layers,
+                ), status, self.output.getvalue())
+                if status:
+                    self.assertIn(prefix + "index.json", self.output.getvalue())
+                    self.assertNotIn("rasters installed", self.output.getvalue())
+
+    def test_dataset_selection_preserves_defaults_and_explicit_empty_channels(self):
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        study = Study("land", release="1.0.0", data_root=self.destination)
+        self.assertEqual(study.issf_dataset().plan.band_ids_in_order(), self.plans["1h"].band_ids_in_order())
+        self.assertEqual(study.moveformer_dataset(min_len=1).plan.band_ids_in_order(),
+                         self.plans["1h"].band_ids_in_order())
+        for selection in ({"subset_env_layers": ["ndvi", "dem", "ndvi"]},
+                          {"subset_env_layers": ["lite"]},
+                          {"subset_band_ids": ["landsat_ndvi.NDVI", "dem.elevation"]}):
+            dataset = study.issf_dataset(**selection)
+            self.assertEqual(dataset.plan.band_ids_in_order(), ["dem.elevation", "landsat_ndvi.NDVI"])
+            torch.testing.assert_close(dataset.load_batch([0])["env"], torch.full((1, 2, 2), 3.))
+        for selection in ({"subset_env_layers": []}, {"subset_band_ids": []}):
+            dataset = study.issf_dataset(**selection)
+            self.assertEqual(dataset.plan.num_channels(), 0)
+            self.assertEqual(dataset.load_batch([0])["env"].shape, (1, 0, 2))
+        self.assertEqual(study.moveformer_dataset(min_len=1, subset_band_ids=[]).plan.num_channels(), 0)
+        with self.assertRaisesRegex(ValueError, "at most one"):
+            study.issf_dataset(subset_env_layers=[], subset_band_ids=[])
+        options = dict(study_dir=study.study_dir, trajectories_path=study.trajectories_path,
+                       plan=self.plans["1h"], sampler_config=self.sampler, split="train")
+        direct = iSSFDataset(**options, subset_env_layers=["dem", "landsat_ndvi"])
+        self.assertEqual(direct.plan.band_ids_in_order(), ["dem.elevation", "landsat_ndvi.NDVI"])
+        with self.assertRaisesRegex(ValueError, "canonical layer names"):
+            iSSFDataset(**options, subset_env_layers=["lite"])
+
+    def test_benchmark_normalization_checks_only_selected_bands(self):
+        self.addCleanup(config.resolve_timescale.cache_clear)
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h", layers="lite"), 0)
+        path = point_store_train_stats_path(study_dir=self.installed,
+                                           rasters_hash=self.plans["1h"].rasters_hash,
+                                           sampler_hash=self.sampler_hash)
+        stats = json.loads(path.read_text())
+        stats["band_stats"] = {band: stats["band_stats"][band] for band in ("dem.elevation", "landsat_ndvi.NDVI")}
+        path.write_text(json.dumps(stats))
+        [run] = planning.expand_experiment({
+            "name": "fixture", "studies": "mini", "timescales": ["1h"],
+            "covariate_sets": ["lite"], "methods": ["issf_linear"],
+            "release": "1.0.0", "data_root": str(self.destination),
+        })
+        resolved = artifacts._resolve_artifacts_for_run(run)
+        self.assertEqual(resolved["status"], "resolved", resolved)
+        self.assertEqual(run["band_ids"], ["dem.elevation", "landsat_ndvi.NDVI"])
+        del stats["band_stats"]["dem.elevation"]
+        path.write_text(json.dumps(stats))
+        resolved = artifacts._resolve_artifacts_for_run(run)
+        self.assertEqual(resolved["status"], "blocked", resolved)
+        self.assertIn("dem.elevation", resolved["reason"])
 
     def test_download_installs_baseline_scores_once_with_each_download_kind(self):
         url = self.base + "1.0.0/baseline_scores.csv"
@@ -547,6 +706,11 @@ class ReleaseDownloadTest(unittest.TestCase):
                 gpu = artifacts._resolve_artifacts_for_run(gpu_run)
                 self.assertEqual(gpu["status"], "resolved", gpu)
                 self.assertEqual(gpu["splits"]["train"].inputs["prepared_timescale"], "1h")
+                plan = gpu["splits"]["train"].inputs["plan"]
+                self.assertEqual(plan.layers_in_order, [ALPHAEARTH_LAYER])
+                self.assertEqual(plan.chip_groups, {})
+                self.assertEqual(plan.derived_dependencies, {})
+                self.assertEqual(plan.rasters_hash, self.plans["1h"].rasters_hash)
 
     def test_status_and_summary_use_the_requested_release(self):
         self.addCleanup(config.resolve_timescale.cache_clear)
@@ -807,6 +971,39 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.assertEqual({group.year for group in catalog.groups}, {2020, 2022})
         self.assertEqual(len(list(root.rglob("*.tif"))), 4)
 
+    def test_unsupported_intervals_skip_layer_selection(self):
+        url = self.base + "1.0.0/trajectories.zip"
+        with zipfile.ZipFile(io.BytesIO(self.host.files[url])) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        settings = yaml.safe_load(members["layers-7d.yaml"])
+        settings["layers"] = ["dem"]
+        members["layers-7d.yaml"] = yaml.safe_dump(settings)
+        self.host.files[url] = zip_bytes(members)
+
+        for kind in ("points", "rasters"):
+            for layers in ("ndvi", "lite"):
+                for timescales in ("1h,7d", "7d,1h"):
+                    with self.subTest(kind=kind, layers=layers, timescales=timescales):
+                        destination = self.root / f"{kind}-{layers}-{timescales}"
+                        offset = self.output.tell()
+                        self.assertEqual(download_release(
+                            **{**self.options, "data_root": destination}, kind=kind,
+                            timescales=timescales, splits="test_temporal", layers=layers,
+                        ), 0, self.output.getvalue()[offset:])
+                        output = self.output.getvalue()[offset:]
+                        self.assertIn("SKIP land 7d: Too few observations.", output)
+                        self.assertIn(f"OK land 1h: {kind} installed", output)
+                        installed = destination / "releases/1.0.0/studies/land"
+                        if kind == "points":
+                            store = point_store_dir(study_dir=installed, split="test_temporal",
+                                                    rasters_hash=self.plans["1h"].rasters_hash,
+                                                    sampler_hash=self.sampler_hash)
+                            expected = {"landsat_ndvi"} if layers == "ndvi" else {"landsat_ndvi", "dem"}
+                            self.assertEqual(set(read_manifest(store / "manifest.json").layers), expected)
+                        else:
+                            chip = installed / "rasters" / self.plans["1h"].rasters_hash / "chips/high_res/00002.tif"
+                            self.assertTrue(chip.is_file())
+
     def test_trajectories_defaults_and_unavailable_intervals(self):
         self.assertEqual(download_release(**{**self.options, "studies": None}, kind="trajectories"), 0)
         self.assertTrue((self.installed.parent / "raw-only/trajectories.csv").exists())
@@ -814,10 +1011,17 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.assertFalse((self.installed / "points").exists())
         self.assertEqual(download_release(**self.options, kind="points", timescales="7d"), 0)
         self.assertIn("Too few observations", self.output.getvalue())
-        for filters in ({"timescales": "unknown"}, {"layers": "unknown"},
-                        {"splits": "unknown"}, {"splits": "unused"}):
+        for filters in ({"timescales": "unknown"}, {"splits": "unknown"}, {"splits": "unused"}):
             with self.assertRaisesRegex(ValueError, "Unknown"):
                 download_release(**self.options, kind="points", **filters)
+        for layers in ("unknown", "landsat"):
+            for kind in ("points", "rasters"):
+                with self.subTest(layers=layers, kind=kind):
+                    offset = self.output.tell()
+                    self.assertEqual(download_release(
+                        **self.options, kind=kind, timescales="1h", layers=layers,
+                    ), 2)
+                    self.assertIn(f"ERROR land: Unknown layer {layers!r}", self.output.getvalue()[offset:])
         with self.assertRaisesRegex(ValueError, "not in release"):
             download_release(**{**self.options, "studies": "unknown"}, kind="trajectories")
         self.assertTrue(all(headers and "Range" in headers for method, url, headers in self.host.calls
@@ -865,6 +1069,70 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.assertEqual(by_suffix["dem.env.npy"]["archive"], self.base + "1.1.0/changed.zip")
         self.assertEqual(by_suffix["dem.valid.npy"]["archive"], self.base + "1.0.0/points/land.zip")
         self.assertEqual(by_suffix["00002.tif"]["archive"], self.old_url)
+
+
+class MarineReleaseDownloadTest(ReleaseDownloadFixture):
+    marine = True
+
+    def test_candidate_lite_uses_study_membership_with_all_layers_installed(self):
+        self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
+        directory = self.destination / "releases/1.0.0"
+        definition = yaml.safe_load((directory / "release.yaml").read_text())
+        for marine, expected in (
+            (False, ["dem.elevation", "landsat_ndvi.NDVI"]),
+            (True, ["bathymetry.deptho", "chlorophyll_30d.chlor_a_mean"]),
+        ):
+            definition["named_sets"]["marine"] = ["land"] if marine else []
+            (directory / "release.yaml").write_text(yaml.safe_dump(definition))
+            for release in ("1.0.0", None):
+                global_marine = marine if release is None else not marine
+                with self.subTest(marine=marine, release=release), patch(
+                    "movebench.study.MARINE_STUDIES", ("land",) if global_marine else ()
+                ):
+                    study = Study("land", release=release,
+                                  data_root=self.destination if release else directory)
+                    dataset = study.issf_dataset(
+                        subset_env_layers=["lite"], layers_config=directory / "layers-1h.yaml",
+                        sampler_config=self.sampler,
+                    )
+                    self.assertEqual(dataset.plan.band_ids_in_order(), expected)
+                    self.assertEqual(dataset.load_batch([0])["env"].shape, (1, 2, 2))
+
+    def test_lite_downloads_marine_layers_from_release_membership(self):
+        for kind in ("points", "rasters"):
+            expected = None
+            for number, layers in enumerate((["bathymetry", "chlorophyll_30d"], "lite", ["lite"])):
+                with self.subTest(kind=kind, layers=layers):
+                    destination = self.root / f"marine-{kind}-{number}"
+                    self.assertEqual(download_release(
+                        **{**self.options, "data_root": destination}, kind=kind,
+                        timescales="1h", splits="test_temporal", layers=layers,
+                    ), 0, self.output.getvalue())
+                    installed = destination / "releases/1.0.0/studies/land"
+                    actual = {path.relative_to(installed).as_posix(): path.read_bytes()
+                              for path in installed.rglob("*") if path.is_file()
+                              and ".movebench_zip_download" not in path.parts}
+                    if expected is None:
+                        expected = actual
+                    else:
+                        self.assertEqual(actual, expected)
+                    if kind == "points":
+                        store = point_store_dir(study_dir=installed, split="test_temporal",
+                                                rasters_hash=self.plans["1h"].rasters_hash,
+                                                sampler_hash=self.sampler_hash)
+                        self.assertEqual(list(read_manifest(store / "manifest.json").bands),
+                                         ["bathymetry.deptho", "chlorophyll_30d.chlor_a_mean"])
+                        dataset = Study("land", release="1.0.0", data_root=destination).issf_dataset(
+                            split="test_temporal", subset_env_layers=["lite"]
+                        )
+                        self.assertEqual(dataset.plan.band_ids_in_order(),
+                                         ["bathymetry.deptho", "chlorophyll_30d.chlor_a_mean"])
+                        self.assertEqual(dataset.load_batch([0])["env"].shape, (1, 2, 2))
+                    else:
+                        root = installed / "rasters" / self.plans["1h"].rasters_hash
+                        self.assertEqual({path.relative_to(root).as_posix() for path in root.rglob("*.tif")},
+                                         {"chips/marine/00002.tif", "tiles/bathymetry/tile_000.tif",
+                                          "tiles/bathymetry/tile_001.tif"})
 
 
 class ReleaseTransferTest(unittest.TestCase):

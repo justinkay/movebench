@@ -9,6 +9,7 @@ from movebench.features.config import SamplerConfig, load_sampler_config
 from movebench.layers import REGISTRY
 from movebench.layers.config import _format_slug_duration, load_layers_config
 from movebench.layers.plan import LayerPlan
+from movebench.layers.selection import select_band_ids, selection_tokens
 from movebench.release import LATEST_RELEASE, load_release, release_layer_registry
 from movebench.trajectories import (
     SET_COL,
@@ -108,19 +109,6 @@ def _list_available_studies(data_root: str | Path | None = None) -> list[str]:
     if not root.exists():
         return []
     return sorted([p.name for p in root.iterdir() if p.is_dir()])
-
-
-def selection_tokens(selection: str | list[str] | None) -> list[str]:
-    if selection is None:
-        return []
-    values = [selection] if isinstance(selection, str) else list(selection)
-    out: list[str] = []
-    for value in values:
-        for part in str(value).split(","):
-            text = part.strip()
-            if text:
-                out.append(text)
-    return list(dict.fromkeys(out))
 
 
 def is_named_study_set(
@@ -596,7 +584,17 @@ class Study:
     ):
         from movebench.datasets.ssf import iSSFDataset
 
+        if subset_env_layers is not None and subset_band_ids is not None:
+            raise ValueError("Pass at most one of subset_env_layers or subset_band_ids")
         plan = self.layer_plan(layers_config, timescale=timescale)
+        if subset_env_layers is not None:
+            marine_studies = MARINE_STUDIES
+            if self.release is not None:
+                _, definition = load_release(self.release, data_root=self.data_root)
+                marine_studies = definition.get("named_sets", {}).get("marine", [])
+            subset_band_ids = select_band_ids(
+                plan, subset_env_layers, marine=self.study_id in marine_studies
+            )
         sampler = self._load_sampler(sampler_config)
         return iSSFDataset(
             study_dir=self.study_dir,
@@ -605,7 +603,6 @@ class Study:
             sampler_config=sampler,
             split=split,
             normalize=normalize,
-            subset_env_layers=subset_env_layers,
             subset_band_ids=subset_band_ids,
             normalize_movement=normalize_movement,
             include_time=include_time,

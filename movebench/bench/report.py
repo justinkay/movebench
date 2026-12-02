@@ -16,11 +16,12 @@ import movebench.bench.evaluation.runner as evaluation_runner
 import movebench.bench.planning as bench_planning
 import movebench.bench.results as bench_results
 import movebench.bench.run_state as bench_run_state
+from movebench.layers.selection import COVARIATE_SETS
 
 EXPECTED_HELD_OUT_SPLITS = ["test_temporal", "test_individual"]
 TIMESCALE_ORDER = bench_results.TIMESCALE_ORDER
 METHOD_ORDER = list(bench_config.METHODS.keys())
-COVARIATE_ORDER = list(bench_config.COVARIATE_SETS.keys())
+COVARIATE_ORDER = list(COVARIATE_SETS.keys())
 METHOD_COLORS = {
     "baseline_nomove": "#6a4c93",
     "baseline_constvel": "#1982c4",

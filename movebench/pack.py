@@ -13,12 +13,12 @@ from movebench.datasets.deepssf_wds_cache import (
     read_deepssf_wds_manifest_if_complete,
 )
 from movebench.features.points import load_point_store_manifest, point_store_train_stats_path
+from movebench.layers.selection import selection_tokens
 from movebench.release import LATEST_RELEASE
 from movebench.study import (
     Study,
     normalize_split_keys,
     resolve_study_selection,
-    selection_tokens,
 )
 
 

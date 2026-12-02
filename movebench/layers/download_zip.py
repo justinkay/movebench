@@ -22,8 +22,9 @@ from movebench.features.points import point_store_dir, point_store_train_stats_p
 from movebench.layers.config import load_layers_config
 from movebench.layers.io import _clamp_year
 from movebench.layers.registry import LayerRegistry
+from movebench.layers.selection import select_band_ids, selection_tokens
 from movebench.release import LATEST_RELEASE, load_release, release_layer_registry
-from movebench.study import resolve_study_selection, selection_tokens
+from movebench.study import resolve_study_selection
 from movebench.trajectories import canonicalize_split_key, read_prepared_steps
 
 PUBLIC_RELEASES_URL = "https://data.csail.mit.edu/movebench/"
@@ -448,8 +449,13 @@ def _download_rasters(
         layer_files = {
             name for name in files if name.startswith(f"{prefix}/tiles/{layer}/")
         }
-        if not any(name.endswith(".tif") for name in layer_files):
-            print(f"INFO {study_dir.name} {layer}: No tile files listed for this layer.")
+        pattern = (
+            "index*.json" if registry.get(layer).temporal == "annual" else "index.json"
+        )
+        if not any(PurePosixPath(name).match(pattern) for name in layer_files):
+            raise FileNotFoundError(
+                f"Required tile index not listed: {prefix}/tiles/{layer}/{pattern}"
+            )
         wanted.update(layer_files)
     _install_files(
         study_dir, session, {name: files[name] for name in sorted(wanted)},
@@ -480,7 +486,7 @@ def download_release(
     studies: str | list[str] | None = None,
     timescales: str | list[str] | None = None,
     splits: str | list[str] | None = None,
-    layers: str | list[str] | None = None,
+    layers: str | list[str] | None = "all",
     data_root: str | Path | None = None,
     range_workers: int = 1,
 ) -> int:
@@ -490,6 +496,11 @@ def download_release(
         raise ValueError("The release version must be a directory name.")
     if kind not in {"trajectories", "points", "rasters"}:
         raise ValueError(f"Unknown download kind: {kind}")
+    if kind != "trajectories" and not selection_tokens(layers):
+        raise ValueError(
+            "Point and raster downloads require a nonempty layer selection; "
+            "use layers='all' for all configured layers."
+        )
     directory = paths.data_root(data_root) / "releases" / release
     with requests.Session() as session:
         if not (directory / "release.yaml").exists():
@@ -506,14 +517,9 @@ def download_release(
         selected_splits = list(dict.fromkeys(
             canonicalize_split_key(split) for split in selection_tokens(splits)
         )) or definition["splits"]
-        selected_layers = [
-            "landsat_ndvi" if name == "ndvi" else name
-            for name in selection_tokens(layers)
-        ]
         for label, requested, available in (
             ("timescales", intervals, definition["timescales"]),
             ("splits", selected_splits, definition["splits"]),
-            ("layers", selected_layers, definition["layer_definitions"]),
         ):
             unknown = sorted(set(requested) - set(available))
             if unknown:
@@ -533,6 +539,7 @@ def download_release(
             temporary.write_bytes(response.content)
             temporary.replace(scores_path)
         registry = release_layer_registry(definition)
+        marine_studies = definition.get("named_sets", {}).get("marine", [])
         shared = set()
         any_failed = False
         for name in names:
@@ -553,16 +560,13 @@ def download_release(
                         print(f"SKIP {name} {interval}: {record['reason']}")
                         continue
                     settings = definition["timescales"][interval]
-                    marine = name in definition.get("named_sets", {}).get("marine", [])
+                    marine = name in marine_studies
                     config_key = "marine_layers_config" if marine else "layers_config"
-                    cfg = load_layers_config(directory / settings[config_key])
-                    wanted_layers = [
-                        layer for layer in cfg.layers
-                        if not selected_layers or layer in selected_layers
-                    ]
-                    if not wanted_layers:
-                        print(f"SKIP {name} {interval}: none of the requested layers are available")
-                        continue
+                    plan = registry.resolve(load_layers_config(directory / settings[config_key]))
+                    band_ids = set(select_band_ids(plan, layers, marine=marine))
+                    wanted_layers = list(dict.fromkeys(
+                        channel.layer for channel in plan.channels if channel.band_id in band_ids
+                    ))
                     groups = [
                         split for split in selected_splits
                         if record["split_counts"].get(split, 0)
@@ -588,7 +592,7 @@ def download_release(
                             study_dir, timescale=interval, splits=groups
                         )
                         shared.update(_download_rasters(
-                            study_dir, steps, record, registry.resolve(cfg),
+                            study_dir, steps, record, plan,
                             wanted_layers, registry, files, session, range_workers,
                         ))
                     print(f"OK {name} {interval}: {kind} installed")

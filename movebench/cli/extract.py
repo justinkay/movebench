@@ -6,7 +6,8 @@ from movebench.extract import (
     run_extract_job,
 )
 
-from movebench.study import normalize_split_keys, resolve_study_selection, selection_tokens
+from movebench.layers.selection import selection_tokens
+from movebench.study import normalize_split_keys, resolve_study_selection
 
 
 def parse_multi_path_arg(value: str, *, flag_name: str) -> list[str]:

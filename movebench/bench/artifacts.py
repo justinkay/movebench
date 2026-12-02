@@ -32,7 +32,7 @@ from movebench.features.points import (
     point_store_train_stats_path,
 )
 from movebench.geometry import LOCAL_GEOMETRY
-from movebench.layers.plan import LayerPlan
+from movebench.layers.selection import subset_plan
 from movebench.study import Study
 from movebench.trajectories import (
     SET_COL,
@@ -608,7 +608,7 @@ def _resolve_point_artifacts(
         try:
             load_points_normalization_mean_std(
                 study_dir=study_dir,
-                plan=_subset_layer_plan(timescale["plan"], band_ids),
+                plan=subset_plan(timescale["plan"], band_ids)[1],
                 sampler_config=timescale["sampler"],
             )
         except Exception as exc:
@@ -890,7 +890,7 @@ def _resolve_deepssf_gpu_artifacts(
         "kind": "gpu",
         "study_dir": study_dir,
         "trajectories_path": trajectories_path,
-        "plan": _subset_layer_plan(timescale["plan"], alphaearth_band_ids),
+        "plan": subset_plan(timescale["plan"], alphaearth_band_ids)[1],
         "catalog": catalog,
         "channel_indices": [
             alphaearth_band_ids.index(band_id) for band_id in band_ids
@@ -1046,25 +1046,3 @@ def _resolve_artifacts_for_run(run_payload: dict[str, object]) -> dict[str, obje
             return checkpoint
         resolved.update(checkpoint)
     return resolved
-
-
-def _subset_layer_plan(plan: LayerPlan, band_ids: list[str]) -> LayerPlan:
-    wanted = set(band_ids)
-    channels = [channel for channel in plan.channels if channel.band_id in wanted]
-    layers_in_order: list[str] = []
-    seen_layers: set[str] = set()
-    for channel in channels:
-        if channel.layer in seen_layers:
-            continue
-        seen_layers.add(channel.layer)
-        layers_in_order.append(channel.layer)
-    return LayerPlan(
-        rasters_hash=str(plan.rasters_hash),
-        layers_in_order=layers_in_order,
-        channels=channels,
-        chip_groups={key: dict(value) for key, value in plan.chip_groups.items()},
-        derived_dependencies={
-            key: list(value) for key, value in plan.derived_dependencies.items()
-        },
-        step=plan.step,
-    )

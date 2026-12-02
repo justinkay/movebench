@@ -1,6 +1,8 @@
 import tempfile
 import unittest
+from dataclasses import asdict
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -8,19 +10,23 @@ import rasterio
 import torch
 from rasterio.transform import from_bounds
 
+from movebench.features.manifest import read_manifest
 from movebench.features.points import (
+    PointStoreReader,
     _StepRequest,
     _empty_shared_array,
     _extract_env_block,
+    extract_split_feature_store,
 )
 from movebench.geometry import lonlat_from_local_xy_m
 from movebench.layers.config import parse_layers_config
 from movebench.layers.constants import GEE_NODATA_SENTINEL
 from movebench.layers.registry import REGISTRY
+from movebench.layers.selection import subset_plan
 
 
 class ExtractionWorkersTest(unittest.TestCase):
-    def test_spawn_matches_serial_with_derived_layers_masks_and_shared_rows(self):
+    def test_spawn_and_incremental_extraction_match_serial_with_derived_layers(self):
         plan = REGISTRY.resolve(parse_layers_config({
             "layers": ["landsat_ndvi", "landsat_ndwi"],
             "chip_groups": {
@@ -73,6 +79,39 @@ class ExtractionWorkersTest(unittest.TestCase):
                     shared_out=shared,
                 )
                 outputs.append((env, valid, shared))
+
+            options = {
+                "study_id": "fixture", "study_dir": study_dir, "split": "train",
+                "steps": pd.DataFrame([asdict(req) for req in requests]).rename(
+                    columns={"individual_id": "individual-local-identifier"}),
+                "sampler": {"type": "parametric", "num_candidates": 4, "random_seed": 7},
+                "sampler_state": state,
+                "sampler_hash": "fixture", "selected_splits": ["train"],
+                "n_workers": 1, "skip_existing": True,
+            }
+            result = extract_split_feature_store(
+                **options, plan=subset_plan(plan, ["landsat_ndvi.NDVI"])[1]
+            )
+            self.assertEqual(result["status"], "written")
+            store = Path(result["out_dir"])
+            unchanged = {name: (store / name).read_bytes() for name in (
+                "shared/shared.npy", "layers/landsat_ndvi.env.npy", "layers/landsat_ndvi.valid.npy"
+            )}
+            with patch("movebench.features.points._extract_env_block", wraps=_extract_env_block) as extract:
+                appended = extract_split_feature_store(**options, plan=plan)
+            self.assertEqual(appended["status"], "appended")
+            self.assertEqual(appended["out_dir"], result["out_dir"])
+            extracted_plan = extract.call_args.kwargs["plan"]
+            self.assertEqual(extracted_plan.band_ids_in_order(), ["landsat_ndwi.NDWI"])
+            self.assertEqual(extracted_plan.chip_groups, plan.chip_groups)
+            self.assertEqual(extracted_plan.derived_dependencies, {"landsat_ndwi": ["landsat"]})
+            for name, original in unchanged.items():
+                self.assertEqual((store / name).read_bytes(), original)
+            reader = PointStoreReader(store_dir=store, manifest=read_manifest(store / "manifest.json"))
+            env, valid = reader.load_env_valid_rows(
+                band_ids=plan.band_ids_in_order(), row_idxs=list(range(len(requests))))
+            torch.testing.assert_close(env, outputs[0][0], rtol=0, atol=0)
+            torch.testing.assert_close(valid, outputs[0][1])
 
         serial, spawned = outputs
         torch.testing.assert_close(spawned[0], serial[0], rtol=0, atol=0)

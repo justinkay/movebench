@@ -256,7 +256,8 @@ def register(subparsers: argparse._SubParsersAction) -> None:
                 "--splits", nargs="+", help="Training/test groups; omitted means all."
             )
             target.add_argument(
-                "--layers", nargs="+", help="Environmental layers; omitted means all."
+                "--layers", nargs="+", default="all",
+                help="Layer names, aliases, or presets such as 'all' and 'lite'; omitted means all.",
             )
         else:
             target.set_defaults(timescales=None, splits=None, layers=None)

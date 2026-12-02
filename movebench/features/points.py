@@ -38,6 +38,7 @@ from movebench.layers.config import FixedStepSpec, _truncate_key
 from movebench.layers.constants import WGS84_CRS
 from movebench.layers.plan import LayerPlan
 from movebench.layers.registry import REGISTRY
+from movebench.layers.selection import subset_plan
 from movebench.trajectories import (
     SET_COL,
     canonicalize_split_key,
@@ -924,26 +925,6 @@ def _worker_run(
     return (idx,) + out
 
 
-def _subset_plan_for_band_ids(plan: LayerPlan, band_ids: list[str]) -> LayerPlan:
-    wanted = set(band_ids)
-    channels = [ch for ch in plan.channels if ch.band_id in wanted]
-    layers_in_order: list[str] = []
-    seen: set[str] = set()
-    for ch in channels:
-        if ch.layer in seen:
-            continue
-        seen.add(ch.layer)
-        layers_in_order.append(ch.layer)
-    return LayerPlan(
-        rasters_hash=str(plan.rasters_hash),
-        step=plan.step,
-        layers_in_order=layers_in_order,
-        channels=channels,
-        chip_groups={k: dict(v) for k, v in plan.chip_groups.items()},
-        derived_dependencies={k: list(v) for k, v in plan.derived_dependencies.items()},
-    )
-
-
 def _atomic_save_npy(array: np.ndarray, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
@@ -1175,7 +1156,7 @@ def extract_split_feature_store(
                         "out_dir": str(out_dir),
                         "n_steps": int(existing_manifest.n_rows),
                     }
-                missing_plan = _subset_plan_for_band_ids(plan, missing_band_ids)
+                _indices, missing_plan = subset_plan(plan, missing_band_ids)
                 if set(missing_plan.layers_in_order).isdisjoint(
                     set(existing_manifest.layers.keys())
                 ):

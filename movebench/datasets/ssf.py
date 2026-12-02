@@ -20,76 +20,8 @@ from movebench.features.points import (
     load_point_store_manifest,
     resolve_sampler_hash,
 )
-from movebench.layers.plan import Channel, LayerPlan
-
-
-def _subset_plan_env_channels(
-    plan: LayerPlan,
-    *,
-    subset_env_layers: list[str] | None,
-    subset_band_ids: list[str] | None,
-) -> tuple[list[int], LayerPlan]:
-    if subset_env_layers is not None and subset_band_ids is not None:
-        raise ValueError("Pass at most one of subset_env_layers or subset_band_ids")
-    if subset_env_layers is None and subset_band_ids is None:
-        return list(range(int(plan.num_channels()))), plan
-
-    if subset_env_layers is not None:
-        want = {str(x) for x in subset_env_layers}
-        present_layers = {channel.layer for channel in plan.channels}
-        missing = sorted(want - present_layers)
-        if missing:
-            raise ValueError(
-                f"subset_env_layers contains unknown layer(s): {missing}. Available: {sorted(present_layers)}"
-            )
-        indices = [i for i, channel in enumerate(plan.channels) if channel.layer in want]
-    else:
-        assert subset_band_ids is not None
-        want = {str(x) for x in subset_band_ids}
-        present_band_ids = set(plan.band_ids_in_order())
-        missing = sorted(want - present_band_ids)
-        if missing:
-            raise ValueError(f"subset_band_ids contains unknown band_id(s): {missing}")
-        indices = [
-            i for i, band_id in enumerate(plan.band_ids_in_order()) if band_id in want
-        ]
-
-    if len(indices) == int(plan.num_channels()):
-        return indices, plan
-
-    channels: list[Channel] = [plan.channels[i] for i in indices]
-    layers_in_order: list[str] = []
-    seen: set[str] = set()
-    for channel in channels:
-        if channel.layer in seen:
-            continue
-        seen.add(channel.layer)
-        layers_in_order.append(channel.layer)
-
-    required_layers = set(layers_in_order)
-    dependencies = list(layers_in_order)
-    for layer in dependencies:
-        for parent in plan.derived_dependencies.get(layer, []):
-            if parent not in required_layers:
-                required_layers.add(parent)
-                dependencies.append(parent)
-
-    return indices, LayerPlan(
-        rasters_hash=str(plan.rasters_hash),
-        step=plan.step,
-        layers_in_order=layers_in_order,
-        channels=channels,
-        chip_groups={
-            name: dict(group)
-            for name, group in plan.chip_groups.items()
-            if required_layers.intersection(group["layers"])
-        },
-        derived_dependencies={
-            layer: list(parents)
-            for layer, parents in plan.derived_dependencies.items()
-            if layer in required_layers
-        },
-    )
+from movebench.layers.plan import LayerPlan
+from movebench.layers.selection import select_band_ids, subset_plan
 
 
 class iSSFDataset(Dataset):
@@ -117,11 +49,17 @@ class iSSFDataset(Dataset):
             )
         self.study_dir = Path(study_dir)
         self.split = str(split)
-        _indices, self.plan = _subset_plan_env_channels(
-            plan,
-            subset_env_layers=subset_env_layers,
-            subset_band_ids=subset_band_ids,
-        )
+        if subset_env_layers is not None and subset_band_ids is not None:
+            raise ValueError("Pass at most one of subset_env_layers or subset_band_ids")
+        if subset_env_layers is not None:
+            if not set(subset_env_layers).issubset(plan.layers_in_order):
+                raise ValueError(
+                    "subset_env_layers requires canonical layer names; use Study for presets"
+                )
+            subset_band_ids = select_band_ids(plan, subset_env_layers)
+        elif subset_band_ids is None:
+            subset_band_ids = plan.band_ids_in_order()
+        _indices, self.plan = subset_plan(plan, subset_band_ids)
         sampler_hash = resolve_sampler_hash(sampler_config)
         store_dir, manifest = load_point_store_manifest(
             study_dir=self.study_dir,
