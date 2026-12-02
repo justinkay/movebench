@@ -88,8 +88,11 @@ def build_plot_data(
         study_groups,
     ).assign(split_key="cross_population", split_label="Cross-population")
 
-    within_individuals = plot.load_individual_results(within_results)
-    within_counts = plot.count_plot_individuals(within_individuals, study_groups)
+    within_individuals = bench_results.load_individual_results(within_results)
+    within_counts = plot.count_plot_individuals(
+        bench_results.count_study_individuals(within_individuals, baseline_method=plot.NORMALIZE_BY),
+        study_groups,
+    )
     individual_rows = [
         within_individuals[within_individuals["method"] == plot.NORMALIZE_BY]
     ]
@@ -138,7 +141,10 @@ def build_plot_data(
                 )
             )
     cross_counts = plot.count_plot_individuals(
-        pd.concat(individual_rows, ignore_index=True), study_groups
+        bench_results.count_study_individuals(
+            pd.concat(individual_rows, ignore_index=True), baseline_method=plot.NORMALIZE_BY
+        ),
+        study_groups,
     ).assign(split_key="cross_population")
     aggregate = pd.concat([within_aggregate, cross_aggregate], ignore_index=True).assign(
         evaluation_split_key="test_individual"

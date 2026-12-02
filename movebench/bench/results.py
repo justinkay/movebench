@@ -8,6 +8,9 @@ import pandas as pd
 import movebench.bench.config as bench_config
 import movebench.bench.planning as bench_planning
 import movebench.bench.run_state as bench_run_state
+from movebench import paths
+from movebench.release import load_release
+from movebench.trajectories import INDIVIDUAL_COL
 
 TIMESCALE_ORDER = list(bench_config.TIMESCALES.keys())
 RESULT_COLUMNS = [
@@ -33,6 +36,96 @@ RESULT_COLUMNS = [
     "n_steps_scored",
     "n_steps_excluded_out_of_support",
 ]
+BASELINE_GROUP_COLUMNS = [
+    "study_species",
+    "high_level_group",
+    "median_max_displacement_km",
+    "distance_bin",
+    "panel",
+]
+BASELINE_SCORE_COLUMNS = [
+    name for name in RESULT_COLUMNS
+    if name not in {
+        "experiment_name", "experiment_names", "run_id", "run_status", "run_dir", "data_root",
+    }
+] + ["n_individuals", *BASELINE_GROUP_COLUMNS]
+
+
+def load_release_results(
+    *, release: str | None, data_root: str | Path | None = None
+) -> pd.DataFrame:
+    """Read the published score table without consulting local benchmark runs."""
+    if release is None:
+        raise ValueError("Release scores require --release; use --scores-source local for unversioned data.")
+    directory, _ = load_release(release, data_root=data_root)
+    results = pd.read_csv(
+        directory / "baseline_scores.csv",
+        dtype={"release": str, "study_id": str},
+        float_precision="round_trip",
+    )[BASELINE_SCORE_COLUMNS]
+    if results.empty or not results["release"].eq(release).all():
+        raise ValueError(f"baseline_scores.csv must contain scores for release {release!r}.")
+    results["method_variant"] = results["method_variant"].fillna("")
+    return results
+
+
+def load_individual_results(raw_results: pd.DataFrame) -> pd.DataFrame:
+    """Read per-animal means from local per-step scores and release trajectories."""
+    trajectory_indexes: dict[str, pd.DataFrame] = {}
+    rows: list[pd.DataFrame] = []
+
+    for result in raw_results.itertuples(index=False):
+        study_id = str(result.study_id)
+        if study_id not in trajectory_indexes:
+            trajectory_index = pd.read_csv(
+                paths.study_dir(study_id, release=result.release, root=result.data_root)
+                / "trajectories.csv",
+                usecols=["point_id", INDIVIDUAL_COL],
+            ).rename(
+                columns={
+                    "point_id": "point_id_start",
+                    INDIVIDUAL_COL: "individual_id",
+                }
+            )
+            trajectory_index["point_id_start"] = trajectory_index["point_id_start"].astype(int)
+            trajectory_index["individual_id"] = trajectory_index["individual_id"].astype(str)
+            trajectory_indexes[study_id] = trajectory_index
+
+        energy = pd.read_csv(
+            Path(result.run_dir) / "final_metrics" / str(result.split_key) / "energy_by_step.csv.gz",
+            usecols=["point_id_start", "energy_score"],
+        )
+        energy["point_id_start"] = energy["point_id_start"].astype(int)
+        grouped = (
+            energy.merge(
+                trajectory_indexes[study_id],
+                on="point_id_start",
+                how="left",
+                validate="many_to_one",
+            )
+            .groupby("individual_id", as_index=False, sort=False)["energy_score"]
+            .mean()
+        )
+        rows.append(grouped.assign(
+            study_id=study_id, timescale=result.timescale,
+            split_key=result.split_key, method=result.method,
+        ))
+
+    return pd.concat(rows, ignore_index=True)
+
+
+def count_study_individuals(
+    individual_results: pd.DataFrame, *, baseline_method: str
+) -> pd.DataFrame:
+    """Count eligible animals once per study/split across methods and timescales."""
+    normalized = normalize_results(
+        individual_results,
+        baseline_method=baseline_method,
+        by=["study_id", "timescale", "split_key", "individual_id"],
+    )
+    return normalized.groupby(["study_id", "split_key"], as_index=False).agg(
+        n_individuals=("individual_id", "nunique"),
+    )
 
 
 def empty_results_df() -> pd.DataFrame:

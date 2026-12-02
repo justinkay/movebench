@@ -236,6 +236,16 @@ class ReleaseDownloadTest(unittest.TestCase):
             self.base + "1.0.0/" + path.relative_to(output).as_posix(): path.read_bytes()
             for path in output.rglob("*") if path.is_file()
         }})
+        self.host.files[self.base + "1.0.0/baseline_scores.csv"] = pd.DataFrame([{
+            "release": "1.0.0", "study_id": "land", "timescale": "1h",
+            "split_key": "test_temporal", "method": "baseline_nomove",
+            "method_variant": "", "covariate_set": "all", "seed": 0,
+            "geometry": LOCAL_GEOMETRY, "run_key": "fixture", "energy_score": 1.25,
+            "accuracy": 2., "calibration": .5, "n_steps_scored": 1,
+            "n_steps_excluded_out_of_support": 0, "n_individuals": 1,
+            "study_species": "Animal", "high_level_group": "Terrestrial mammals",
+            "median_max_displacement_km": 10., "distance_bin": "short", "panel": "mammal_short",
+        }], columns=results.BASELINE_SCORE_COLUMNS).to_csv(index=False).encode()
         self.output = io.StringIO()
         self.enterContext(redirect_stdout(self.output))
         self.enterContext(redirect_stderr(io.StringIO()))
@@ -243,6 +253,30 @@ class ReleaseDownloadTest(unittest.TestCase):
         self.enterContext(patch("movebench.layers.download_zip.requests.Session", return_value=self.host))
         self.installed = self.destination / "releases/1.0.0/studies/land"
         self.options = {"release": "1.0.0", "studies": "mini", "data_root": self.destination}
+
+    def test_download_installs_baseline_scores_once_with_each_download_kind(self):
+        url = self.base + "1.0.0/baseline_scores.csv"
+        for kind in ("trajectories", "points", "rasters"):
+            destination = self.root / kind
+            options = {**self.options, "data_root": destination, "kind": kind}
+            self.host.calls.clear()
+            self.assertEqual(download_release(**options), 0)
+            path = destination / "releases/1.0.0/baseline_scores.csv"
+            self.assertEqual(path.read_bytes(), self.host.files[url])
+            loaded = results.load_release_results(release="1.0.0", data_root=destination)
+            self.assertEqual(loaded["energy_score"].tolist(), [1.25])
+            self.assertEqual(loaded["n_individuals"].tolist(), [1])
+            self.assertEqual(loaded["panel"].tolist(), ["mammal_short"])
+            self.assertEqual(loaded["median_max_displacement_km"].tolist(), [10.])
+            self.assertEqual(download_release(**options), 0)
+            self.assertEqual(sum(method == "GET" and address == url
+                                 for method, address, _ in self.host.calls), 1)
+
+    def test_missing_baseline_scores_reports_the_download_error(self):
+        del self.host.files[self.base + "1.0.0/baseline_scores.csv"]
+        with self.assertRaises(requests.HTTPError):
+            download_release(**self.options, kind="trajectories")
+        self.assertFalse((self.destination / "releases/1.0.0/baseline_scores.csv").exists())
 
     def test_wheel_reads_release_outside_checkout_without_network(self):
         for kind in ("points", "rasters"):
@@ -799,6 +833,9 @@ class ReleaseDownloadTest(unittest.TestCase):
         definition["release"] = "1.1.0"
         members["release.yaml"] = yaml.safe_dump(definition)
         self.host.files[self.base + "1.1.0/trajectories.zip"] = zip_bytes(members)
+        self.host.files[self.base + "1.1.0/baseline_scores.csv"] = self.host.files[
+            self.base + "1.0.0/baseline_scores.csv"
+        ].replace(b"1.0.0", b"1.1.0")
         buffer = io.BytesIO()
         np.save(buffer, np.full((1, 1, 2), 7., dtype=np.float32))
         self.host.files[self.base + "1.1.0/changed.zip"] = zip_bytes({"replacement.npy": buffer.getvalue()})

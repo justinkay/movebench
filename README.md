@@ -267,6 +267,61 @@ movebench bench status --release 1.0.0 --studies mini
 movebench bench report --release 1.0.0
 ```
 
+### Official baseline scores and figures
+
+Each release's `baseline_scores.csv` contains the saved `main_results` scores,
+animal counts, and study grouping metadata. Release downloads install it beside
+`release.yaml` under `<data_root>/releases/<release>/`.
+
+The main figure and appendix table use this published CSV by default. Select
+`--scores-source local` to use the benchmark runs in your checkout instead:
+
+```bash
+python -m visualizations.plot_energy_scores_by_distance_group \
+  --release 1.0.0 --scores-source release
+python -m visualizations.plot_energy_scores_by_distance_group \
+  --release 1.0.0 --scores-source local
+python -m visualizations.generate_final_two_row_latex_table \
+  --release 1.0.0 --scores-source release
+```
+
+With `--scores-source release`, the distance-group figure uses each study's saved
+species, taxonomic group, median maximum displacement (km), distance bin, and panel.
+It needs only `release.yaml` and `baseline_scores.csv`, so its scores and groups
+do not depend on which trajectories are installed locally.
+
+With `--scores-source local`, grouping is calculated from the selected data's
+trajectories, [study_citations.csv](visualizations/study_citations.csv), and
+[movebench_traits.csv](visualizations/movebench_traits.csv). Override those CSVs
+with `--citations-csv` and `--traits-csv`. Use `--scores-source local --unversioned`
+for unversioned data. Plot caches record the selected release, data directory,
+and score source; `--refresh-cache` refreshes results after additional local runs.
+
+Maintainers can export the table after finalizing the data and completing the
+official runs:
+
+```bash
+python export_baseline_scores.py --release 1.0.0 \
+  --data-root /path/to/data \
+  --output /path/to/publication/1.0.0/baseline_scores.csv
+```
+
+The exporter calculates grouping metadata once from the release trajectories and
+the checked-in citation and traits CSVs, and repeats it on each study's score rows.
+It rejects scored plot studies without grouping metadata. The exporter reads
+saved scores without rerunning models. It includes completed results only, so
+review benchmark coverage before publishing. Publish the CSV
+beside the release's `release.yaml` before distributing code that downloads it;
+the exporter refuses to overwrite an existing file.
+
+`n_individuals` is the number of distinct eligible animals per study and test
+split for the main figure, across its methods and timescales. It follows the
+figure's no-movement-baseline exclusions and repeats across the study/split's
+score rows. Deduplicate by `study_id` and `split_key` before summing counts. These
+counts describe the full published comparison, not arbitrary method/timescale
+subsets. Study counts are calculated from participating studies with positive
+animal counts.
+
 
 ## Slurm
 

@@ -22,7 +22,9 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
             module.write_text("EXPERIMENT = " + repr({"name": "main_results", **selection}))
             pd.to_pickle(
                 {
+                    "cache_version": energy_plot.PLOT_CACHE_VERSION,
                     "data_selection": selection,
+                    "scores_source": "local",
                     "aggregate": aggregate,
                     "individual_counts": individual_counts,
                 },
@@ -39,6 +41,7 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
                         Path("traits.csv"),
                         cache_path,
                         refresh_cache=False,
+                        scores_source="local",
                     )
                 )
 
@@ -72,8 +75,13 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
                     return_value=aggregate,
                 ),
                 mock.patch.object(
-                    energy_plot,
+                    energy_plot.bench_results,
                     "load_individual_results",
+                    return_value=pd.DataFrame(),
+                ),
+                mock.patch.object(
+                    energy_plot.bench_results,
+                    "count_study_individuals",
                     return_value=pd.DataFrame(),
                 ),
                 mock.patch.object(
@@ -82,23 +90,30 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
                     return_value=individual_counts,
                 ),
             ):
-                for previous, refresh in (
-                    (selection, True),
-                    (None, False),
-                    ({**selection, "release": "1.1.0"}, False),
-                    ({**selection, "release": None}, False),
-                    ({**selection, "data_root": "/data/other"}, False),
+                for previous, refresh, version in (
+                    (selection, True, energy_plot.PLOT_CACHE_VERSION),
+                    (selection, False, None),
+                    (selection, False, energy_plot.PLOT_CACHE_VERSION - 1),
+                    (None, False, energy_plot.PLOT_CACHE_VERSION),
+                    ({**selection, "release": "1.1.0"}, False, energy_plot.PLOT_CACHE_VERSION),
+                    ({**selection, "release": None}, False, energy_plot.PLOT_CACHE_VERSION),
+                    ({**selection, "data_root": "/data/other"}, False, energy_plot.PLOT_CACHE_VERSION),
                 ):
-                    with self.subTest(previous=previous, refresh=refresh):
-                        pd.to_pickle({"data_selection": previous} if previous else {}, cache_path)
+                    with self.subTest(previous=previous, refresh=refresh, version=version):
+                        pd.to_pickle({
+                            "data_selection": previous, "scores_source": "local", "cache_version": version,
+                        }, cache_path)
                         energy_plot.load_or_build_plot_data(
                             Path("citations.csv"), Path("traits.csv"), cache_path,
                             refresh_cache=refresh,
+                            scores_source="local",
                         )
                         cached = pd.read_pickle(cache_path)
+                        self.assertEqual(cached["cache_version"], energy_plot.PLOT_CACHE_VERSION)
                         self.assertEqual(cached["data_selection"], selection)
+                        self.assertEqual(cached["scores_source"], "local")
                         build.assert_called_with(Path("citations.csv"), Path("traits.csv"), **selection)
-                        load.assert_called_with(data_selection=selection)
+                        load.assert_called_with(scores_source="local", data_selection=selection)
 
         pd.testing.assert_frame_equal(cached["aggregate"], aggregate)
         pd.testing.assert_frame_equal(
@@ -139,7 +154,9 @@ class EnergyScoreDistancePlotTest(unittest.TestCase):
         )
 
         counts = energy_plot.count_plot_individuals(
-            pd.DataFrame.from_records(rows),
+            energy_plot.bench_results.count_study_individuals(
+                pd.DataFrame.from_records(rows), baseline_method=energy_plot.NORMALIZE_BY
+            ),
             study_groups,
         )
         observed = {

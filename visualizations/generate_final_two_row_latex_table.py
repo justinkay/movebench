@@ -6,12 +6,10 @@ from pathlib import Path
 import pandas as pd
 
 from movebench import paths
-import movebench.bench.planning as bench_planning
 from movebench.cli.bench import add_data_arguments, data_selection
 from movebench.study import resolve_study_selection
 from visualizations.plot_energy_scores_by_distance_group import (
     DEFAULT_CITATIONS_CSV,
-    MAIN_RESULTS_EXPERIMENT,
     NORMALIZE_BY,
     OPTIONAL_PLOT_METHODS,
     PLOT_METHODS,
@@ -19,6 +17,7 @@ from visualizations.plot_energy_scores_by_distance_group import (
     TIMESCALE_ORDER,
     _method_label,
     load_plot_results,
+    plot_data_selection,
 )
 
 OUTPUT_PATH = (
@@ -43,11 +42,12 @@ def _format_energy_score(value: float) -> str:
     return text.rstrip("0").rstrip(".") if "." in text else text
 
 
-def build_table_lines(*, data_selection: dict[str, object] | None = None) -> list[str]:
-    experiment = bench_planning.load_experiment(
-        MAIN_RESULTS_EXPERIMENT, data_selection=data_selection
+def build_table_lines(
+    *, scores_source: str = "release", data_selection: dict[str, object] | None = None
+) -> list[str]:
+    selection = plot_data_selection(
+        scores_source=scores_source, data_selection=data_selection
     )
-    selection = bench_planning.experiment_data_selection([experiment])
     roster = pd.read_csv(DEFAULT_CITATIONS_CSV, keep_default_na=False)
     if selection["release"] is not None:
         studies = resolve_study_selection("all", **selection)
@@ -71,7 +71,7 @@ def build_table_lines(*, data_selection: dict[str, object] | None = None) -> lis
         + short_ids[duplicate_citation_species]
         + "})"
     )
-    results = load_plot_results(data_selection=selection)
+    results = load_plot_results(scores_source=scores_source, data_selection=selection)
     scores = results[results["n_steps_scored"] > 0].pivot(
         index=["study_id", "method"],
         columns=["split_key", "timescale"],
@@ -142,9 +142,10 @@ def main() -> None:
         description="Generate the energy-score LaTeX table from current plot results."
     )
     add_data_arguments(parser)
+    parser.add_argument("--scores-source", choices=["release", "local"], default="release")
     parser.add_argument("--output", type=Path, default=OUTPUT_PATH)
     args = parser.parse_args()
-    lines = build_table_lines(data_selection=data_selection(args))
+    lines = build_table_lines(scores_source=args.scores_source, data_selection=data_selection(args))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(lines), encoding="utf-8")
     print(args.output)

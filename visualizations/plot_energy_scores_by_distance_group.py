@@ -31,13 +31,7 @@ from movebench.trajectories import (
 
 MAIN_RESULTS_EXPERIMENT = paths.repo_root() / "experiments" / "main_results.py"
 DEFAULT_CITATIONS_CSV = Path(__file__).with_name("study_citations.csv")
-DEFAULT_TRAITS_CSV = (
-    paths.repo_root().parent
-    / "movebench-figures"
-    / "outputs"
-    / "traits"
-    / "movebench_traits.csv"
-)
+DEFAULT_TRAITS_CSV = Path(__file__).with_name("movebench_traits.csv")
 DEFAULT_OUTPUT_STEM = (
     paths.repo_root()
     / "results"
@@ -45,6 +39,7 @@ DEFAULT_OUTPUT_STEM = (
     / "report"
     / "energy_scores_by_distance_group"
 )
+PLOT_CACHE_VERSION = 2
 NORMALIZE_BY = "baseline_nomove"
 PLOT_METHODS = [
     "baseline_randomwalk",
@@ -230,23 +225,25 @@ def build_study_groups(
                 )
     return pd.DataFrame.from_records(
         rows,
-        columns=[
-            "study_id",
-            "study_species",
-            "high_level_group",
-            "median_max_displacement_km",
-            "distance_bin",
-            "panel",
-        ],
+        columns=["study_id", *bench_results.BASELINE_GROUP_COLUMNS],
     )
 
 
-def load_plot_results(*, data_selection: dict[str, object] | None = None) -> pd.DataFrame:
-    results = bench_results.load_results(
-        "main_results",
-        experiment_module_path=MAIN_RESULTS_EXPERIMENT,
-        data_selection=data_selection,
+def plot_data_selection(
+    *, scores_source: str, data_selection: dict[str, object] | None = None
+) -> dict[str, object]:
+    if scores_source == "release":
+        selection = bench_planning.experiment_data_selection([], overrides=data_selection)
+        if selection["release"] is None:
+            raise ValueError("Release scores require --release; use --scores-source local for unversioned data.")
+        return selection
+    experiment = bench_planning.load_experiment(
+        MAIN_RESULTS_EXPERIMENT, data_selection=data_selection
     )
+    return bench_planning.experiment_data_selection([experiment])
+
+
+def filter_plot_results(results: pd.DataFrame) -> pd.DataFrame:
     return results[
         results["method"].isin([NORMALIZE_BY, *PLOT_METHODS, *OPTIONAL_PLOT_METHODS])
         & (results["geometry"] == LOCAL_GEOMETRY)
@@ -254,88 +251,48 @@ def load_plot_results(*, data_selection: dict[str, object] | None = None) -> pd.
     ].reset_index(drop=True)
 
 
-def load_individual_results(raw_results: pd.DataFrame) -> pd.DataFrame:
-    trajectory_indexes: dict[str, pd.DataFrame] = {}
-    rows: list[pd.DataFrame] = []
-
-    for result in raw_results.itertuples(index=False):
-        study_id = str(result.study_id)
-        if study_id not in trajectory_indexes:
-            trajectory_index = pd.read_csv(
-                paths.study_dir(study_id, release=result.release, root=result.data_root)
-                / "trajectories.csv",
-                usecols=["point_id", INDIVIDUAL_COL],
-            ).rename(
-                columns={
-                    "point_id": "point_id_start",
-                    INDIVIDUAL_COL: "individual_id",
-                }
-            )
-            trajectory_index["point_id_start"] = trajectory_index[
-                "point_id_start"
-            ].astype(int)
-            trajectory_index["individual_id"] = trajectory_index[
-                "individual_id"
-            ].astype(str)
-            trajectory_indexes[study_id] = trajectory_index
-
-        energy = pd.read_csv(
-            Path(result.run_dir)
-            / "final_metrics"
-            / str(result.split_key)
-            / "energy_by_step.csv.gz",
-            usecols=["point_id_start", "energy_score"],
+def load_plot_results(
+    *, scores_source: str = "release", data_selection: dict[str, object] | None = None
+) -> pd.DataFrame:
+    selection = plot_data_selection(scores_source=scores_source, data_selection=data_selection)
+    if scores_source == "release":
+        results = bench_results.load_release_results(**selection)
+    else:
+        results = bench_results.load_results(
+            "main_results",
+            experiment_module_path=MAIN_RESULTS_EXPERIMENT,
+            data_selection=selection,
         )
-        energy["point_id_start"] = energy["point_id_start"].astype(int)
-        grouped = (
-            energy.merge(
-                trajectory_indexes[study_id],
-                on="point_id_start",
-                how="left",
-                validate="many_to_one",
-            )
-            .groupby("individual_id", as_index=False, sort=False)["energy_score"]
-            .mean()
-        )
-        grouped["study_id"] = study_id
-        grouped["timescale"] = result.timescale
-        grouped["split_key"] = result.split_key
-        grouped["method"] = result.method
-        rows.append(grouped)
-
-    return pd.concat(rows, ignore_index=True)
+    return filter_plot_results(results)
 
 
 def count_plot_individuals(
-    individual_results: pd.DataFrame,
+    study_counts: pd.DataFrame,
     study_groups: pd.DataFrame,
 ) -> pd.DataFrame:
-    normalized = bench_results.normalize_results(
-        individual_results,
-        baseline_method=NORMALIZE_BY,
-        by=["study_id", "timescale", "split_key", "individual_id"],
-    ).merge(
+    counts = study_counts[["study_id", "split_key", "n_individuals"]].drop_duplicates(
+        ["study_id", "split_key"]
+    )
+    counts = counts[counts["n_individuals"] > 0].merge(
         study_groups[["study_id", "panel"]],
         on="study_id",
         how="inner",
         validate="many_to_one",
     )
     panel_counts = (
-        normalized[["split_key", "panel", "study_id", "individual_id"]]
-        .drop_duplicates()
+        counts
         .groupby(["split_key", "panel"], as_index=False)
         .agg(
             n_studies=("study_id", "nunique"),
-            n_individuals=("individual_id", "size"),
+            n_individuals=("n_individuals", "sum"),
         )
     )
     average_counts = (
-        normalized[["split_key", "study_id", "individual_id"]]
-        .drop_duplicates()
+        counts
         .groupby("split_key", as_index=False)
         .agg(
             n_studies=("study_id", "nunique"),
-            n_individuals=("individual_id", "size"),
+            n_individuals=("n_individuals", "sum"),
         )
         .assign(panel=AVERAGE_PANEL)
     )
@@ -397,29 +354,41 @@ def load_or_build_plot_data(
     cache_path: Path,
     refresh_cache: bool,
     *,
+    scores_source: str = "release",
     data_selection: dict[str, object] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    experiment = bench_planning.load_experiment(
-        MAIN_RESULTS_EXPERIMENT, data_selection=data_selection
+    selection = plot_data_selection(
+        scores_source=scores_source, data_selection=data_selection
     )
-    selection = bench_planning.experiment_data_selection([experiment])
     if cache_path.exists() and not refresh_cache:
         cached = pd.read_pickle(cache_path)
-        if cached.get("data_selection") == selection:
+        if (
+            cached.get("cache_version") == PLOT_CACHE_VERSION
+            and cached.get("data_selection") == selection
+            and cached.get("scores_source") == scores_source
+        ):
             print(f"Loaded cached plot data from {cache_path}")
             return cached["aggregate"], cached["individual_counts"]
 
-    study_groups = build_study_groups(citations_csv, traits_csv, **selection)
-    raw_results = load_plot_results(data_selection=selection)
+    raw_results = load_plot_results(scores_source=scores_source, data_selection=selection)
+    if scores_source == "release":
+        study_groups = raw_results[["study_id", *bench_results.BASELINE_GROUP_COLUMNS]].drop_duplicates()
+        raw_results = raw_results.drop(columns=bench_results.BASELINE_GROUP_COLUMNS)
+    else:
+        study_groups = build_study_groups(citations_csv, traits_csv, **selection)
     aggregate = aggregate_plot_results(raw_results, study_groups)
-    individual_counts = count_plot_individuals(
-        load_individual_results(raw_results),
-        study_groups,
-    )
+    study_counts = raw_results
+    if scores_source == "local":
+        study_counts = bench_results.count_study_individuals(
+            bench_results.load_individual_results(raw_results), baseline_method=NORMALIZE_BY
+        )
+    individual_counts = count_plot_individuals(study_counts, study_groups)
     cache_path.parent.mkdir(parents=True, exist_ok=True)
     pd.to_pickle(
         {
+            "cache_version": PLOT_CACHE_VERSION,
             "data_selection": selection,
+            "scores_source": scores_source,
             "aggregate": aggregate,
             "individual_counts": individual_counts,
         },
@@ -657,6 +626,7 @@ def parse_args() -> argparse.Namespace:
         description="Plot study-normalized energy scores by species and movement group."
     )
     add_data_arguments(parser)
+    parser.add_argument("--scores-source", choices=["release", "local"], default="release")
     parser.add_argument("--citations-csv", type=Path, default=DEFAULT_CITATIONS_CSV)
     parser.add_argument("--traits-csv", type=Path, default=DEFAULT_TRAITS_CSV)
     parser.add_argument("--output-stem", type=Path, default=DEFAULT_OUTPUT_STEM)
@@ -676,6 +646,7 @@ def main() -> int:
         args.traits_csv,
         args.output_stem.with_suffix(".cache.pkl"),
         args.refresh_cache,
+        scores_source=args.scores_source,
         data_selection=data_selection(args),
     )
     write_outputs(aggregate, individual_counts, args.output_stem)

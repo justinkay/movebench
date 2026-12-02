@@ -525,6 +525,13 @@ def download_release(
             name: {"archive": urljoin(base_url, f"{release}/trajectories.zip"), "member": name}
             for name in sorted(configs)
         }, range_workers=range_workers)
+        scores_path = directory / "baseline_scores.csv"
+        if not scores_path.exists():
+            response = session.get(urljoin(base_url, f"{release}/baseline_scores.csv"), timeout=120)
+            response.raise_for_status()
+            temporary = scores_path.with_suffix(".csv.part")
+            temporary.write_bytes(response.content)
+            temporary.replace(scores_path)
         registry = release_layer_registry(definition)
         shared = set()
         any_failed = False
