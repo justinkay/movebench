@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import math
+import warnings
 from pathlib import Path
 
 import pandas as pd
 import torch
 from torch.utils.data import DataLoader, Dataset, Subset
 
+from movebench.datasets.steps import prepare_step_fields
 from movebench.datasets.types import DataSplit
 from movebench.features.config import SamplerConfig
 from movebench.features.normalization import (
@@ -22,10 +24,11 @@ from movebench.features.points import (
 )
 from movebench.layers.plan import LayerPlan
 from movebench.layers.selection import select_band_ids, subset_plan
+from movebench.trajectories import canonicalize_split_key, load_step_rows
 
 
 class StepCandidateDataset(Dataset):
-    """Parametric iSSF dataset that loads only the requested batch rows."""
+    """Step candidates, with the observed endpoint last when included."""
 
     def __init__(
         self,
@@ -40,15 +43,27 @@ class StepCandidateDataset(Dataset):
         subset_band_ids: list[str] | None = None,
         normalize_movement: bool = True,
         include_time: bool = False,
+        include_observed_endpoint: bool = True,
         movement_stats: dict[str, float] | None = None,
+        prepared_timescale: str | None = None,
     ) -> None:
-        del trajectories_path
         if str(sampler_config.type) != "parametric":
             raise ValueError(
                 f"StepCandidateDataset requires a parametric sampler_config, got {sampler_config.type!r}"
             )
         self.study_dir = Path(study_dir)
-        self.split = str(split)
+        self.split = canonicalize_split_key(split)
+        self.include_observed_endpoint = bool(include_observed_endpoint)
+        if self.include_observed_endpoint and self.split.startswith("test_"):
+            warnings.warn(
+                f"include_observed_endpoint=True for split={self.split!r} includes "
+                "the observed endpoint among candidates. This is okay for computing "
+                "validation loss, but should not be used for computing energy scores "
+                "or forecasting. Set include_observed_endpoint=False for those uses.",
+                UserWarning,
+                stacklevel=2,
+            )
+        self.step_time_s = int(plan.step_spec.step_time_s)
         if subset_env_layers is not None and subset_band_ids is not None:
             raise ValueError("Pass at most one of subset_env_layers or subset_band_ids")
         if subset_env_layers is not None:
@@ -75,9 +90,23 @@ class StepCandidateDataset(Dataset):
         self.normalize_movement = bool(normalize_movement)
         self.include_time = bool(include_time)
         self.c_env = int(self.plan.num_channels())
-        self._band_ids = self.plan.band_ids_in_order()
+        self.band_ids = self.plan.band_ids_in_order()
 
-        if self.normalize_env:
+        rows, _ = load_step_rows(
+            study_dir=self.study_dir,
+            trajectories_path=trajectories_path,
+            split=self.split,
+            step_spec=plan.step_spec,
+            prepared_timescale=prepared_timescale,
+            selected_splits=manifest.extraction.get("selected_splits"),
+        )
+        point_ids = self.reader.load_shared_rows(
+            keys=["point_id_start"], row_idxs=torch.arange(len(self))
+        )["point_id_start"].numpy()
+        rows = rows.set_index("point_id_start", drop=False).loc[point_ids]
+        self._step_fields = prepare_step_fields(rows)
+
+        if self.normalize_env and self.c_env:
             self._mean, self._std = load_points_normalization_mean_std(
                 study_dir=self.study_dir,
                 plan=self.plan,
@@ -150,29 +179,43 @@ class StepCandidateDataset(Dataset):
     def load_batch(
         self,
         indices: list[int] | torch.Tensor,
-    ) -> dict[str, torch.Tensor | None]:
+    ) -> dict[str, object]:
         idxs = torch.as_tensor(indices, dtype=torch.long)
         env, valid = self.reader.load_env_valid_rows(
-            band_ids=self._band_ids,
+            band_ids=self.band_ids,
             row_idxs=idxs,
         )
-        if self.normalize_env:
+        if self.normalize_env and self.c_env:
             assert self._mean is not None
             assert self._std is not None
             env = (env - self._mean.view(1, -1, 1)) / self._std.view(1, -1, 1)
         env = torch.where(valid, env, torch.zeros_like(env))
 
-        shared_keys = ["step_length_m", "turn_angle_rad"]
-        if self.include_time:
-            shared_keys.append("timestamp_ns")
-        shared = self.reader.load_shared_rows(keys=shared_keys, row_idxs=idxs)
-        return self.make_model_batch(
+        shared_keys = ["step_length_m", "turn_angle_rad", "candidate_x_m", "candidate_y_m"]
+        shared = self.reader.load_shared_rows(
+            keys=shared_keys + (["timestamp_ns"] if self.include_time else []), row_idxs=idxs,
+        )
+        if not self.include_observed_endpoint:
+            env, valid = env[..., :-1], valid[..., :-1]
+            for key in shared_keys:
+                shared[key] = shared[key][:, :-1]
+        batch = self.make_model_batch(
             env=env,
             valid=valid,
             step_length_m=shared["step_length_m"],
             turn_angle_rad=shared["turn_angle_rad"],
             timestamp_ns=shared.get("timestamp_ns"),
         )
+        batch.update({
+            key: [value[idx] for idx in idxs.tolist()] if isinstance(value, list) else value[idxs]
+            for key, value in self._step_fields.items()
+        })
+        batch.update(
+            candidate_xy_m=torch.stack([shared["candidate_x_m"], shared["candidate_y_m"]], dim=-1),
+            step_length_m=shared["step_length_m"],
+            turn_angle_rad=shared["turn_angle_rad"],
+        )
+        return batch
 
     def make_model_batch(
         self,
@@ -205,12 +248,12 @@ class StepCandidateDataset(Dataset):
     def __getitem__(self, idx: int) -> int:
         return int(idx)
 
-    def collate(self, indices: list[int] | torch.Tensor) -> dict[str, torch.Tensor | None]:
+    def collate(self, indices: list[int] | torch.Tensor) -> dict[str, object]:
         return self.load_batch(indices)
 
 
 def step_candidate_dataset(
-    data: DataSplit, *, include_time: bool = False
+    data: DataSplit, *, include_time: bool = False, include_observed_endpoint: bool = True
 ) -> StepCandidateDataset:
     return StepCandidateDataset(
         study_dir=data.inputs["study_dir"],
@@ -220,6 +263,8 @@ def step_candidate_dataset(
         split=data.split_key,
         subset_band_ids=list(data.metadata["band_ids"]),
         include_time=include_time,
+        include_observed_endpoint=include_observed_endpoint,
+        prepared_timescale=data.inputs.get("prepared_timescale"),
     )
 
 

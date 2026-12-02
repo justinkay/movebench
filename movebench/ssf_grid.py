@@ -290,14 +290,12 @@ def movement_log_prior_hw(
     )
 
 
-def _move_batch_to_device(batch: dict[str, torch.Tensor | None], device: torch.device):
-    out: dict[str, torch.Tensor | None] = {}
-    for key, value in batch.items():
-        if value is None:
-            out[key] = None
-        else:
-            out[key] = value.to(device, non_blocking=device.type == "cuda")
-    return out
+def _move_batch_to_device(batch: dict[str, object], device: torch.device):
+    return {
+        key: value.to(device, non_blocking=device.type == "cuda")
+        if isinstance(value, torch.Tensor) else value
+        for key, value in batch.items()
+    }
 
 
 @torch.no_grad()

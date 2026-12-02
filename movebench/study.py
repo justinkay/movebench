@@ -4,6 +4,8 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
+import torch
+
 from movebench import evaluation, paths
 from movebench.datasets import rasters, step_candidates, steps
 from movebench.features.config import SamplerConfig, load_sampler_config
@@ -477,7 +479,9 @@ class Study:
             skip_existing=skip_existing,
         )
 
-    def _step_settings(self, timescale: str) -> tuple[LayerPlan, tuple[int, int]]:
+    def _step_settings(
+        self, timescale: str, *, split: str | None = None
+    ) -> tuple[LayerPlan, tuple[int, int]]:
         output_hw = DEFAULT_OUTPUT_HW
         if self.release is not None:
             preparation = json.loads(self.manifest_path.read_text())["preparation"][
@@ -487,6 +491,11 @@ class Study:
                 raise ValueError(
                     f"Study {self.study_id!r} does not support timescale={timescale!r}: "
                     f"{preparation['reason']}"
+                )
+            if split is not None and preparation["split_counts"].get(split, 0) == 0:
+                raise ValueError(
+                    f"No forecast steps for study={self.study_id!r}, "
+                    f"timescale={timescale!r}, split={split!r}"
                 )
             _, definition = load_release(self.release, data_root=self.data_root)
             output_hw = tuple(
@@ -525,7 +534,7 @@ class Study:
         the requested split. By default, only training steps are shuffled.
         """
         split = canonicalize_split_key(split)
-        plan, output_hw = self._step_settings(timescale)
+        plan, output_hw = self._step_settings(timescale, split=split)
         dataset = steps.StepDataset(
             study_dir=self.study_dir,
             trajectories_path=self.trajectories_path,
@@ -637,6 +646,13 @@ class Study:
             subset_band_ids=subset_band_ids,
         )
 
+    def _select_band_ids(self, plan: LayerPlan, layers: str | list[str] | None) -> list[str]:
+        marine_studies = MARINE_STUDIES
+        if self.release is not None:
+            _, definition = load_release(self.release, data_root=self.data_root)
+            marine_studies = definition.get("named_sets", {}).get("marine", [])
+        return select_band_ids(plan, layers, marine=self.study_id in marine_studies)
+
     def step_candidate_dataset(
         self,
         *,
@@ -649,19 +665,14 @@ class Study:
         subset_band_ids: list[str] | None = None,
         normalize_movement: bool = True,
         include_time: bool = False,
+        include_observed_endpoint: bool = True,
         movement_stats: dict[str, float] | None = None,
     ):
         if subset_env_layers is not None and subset_band_ids is not None:
             raise ValueError("Pass at most one of subset_env_layers or subset_band_ids")
         plan = self.layer_plan(layers_config, timescale=timescale)
         if subset_env_layers is not None:
-            marine_studies = MARINE_STUDIES
-            if self.release is not None:
-                _, definition = load_release(self.release, data_root=self.data_root)
-                marine_studies = definition.get("named_sets", {}).get("marine", [])
-            subset_band_ids = select_band_ids(
-                plan, subset_env_layers, marine=self.study_id in marine_studies
-            )
+            subset_band_ids = self._select_band_ids(plan, subset_env_layers)
         sampler = self._load_sampler(sampler_config)
         return step_candidates.StepCandidateDataset(
             study_dir=self.study_dir,
@@ -673,7 +684,55 @@ class Study:
             subset_band_ids=subset_band_ids,
             normalize_movement=normalize_movement,
             include_time=include_time,
+            include_observed_endpoint=include_observed_endpoint,
             movement_stats=movement_stats,
+            prepared_timescale=(
+                _format_slug_duration(plan.step_spec.step_time_s)
+                if self.release is not None else None
+            ),
+        )
+
+    def step_candidate_loader(
+        self,
+        timescale: str,
+        *,
+        layers: str | list[str] | None = None,
+        split: str = "train",
+        batch_size: int = 256,
+        shuffle: bool | None = None,
+        num_workers: int = 0,
+        normalize_env: bool = True,
+        normalize_movement: bool = True,
+        include_time: bool = False,
+        include_observed_endpoint: bool = True,
+    ):
+        """Load steps and stored candidate features.
+
+        The observed endpoint is last when included. Set
+        include_observed_endpoint=False for forecasting or energy scoring.
+        Ground-truth step metadata remains available in either case.
+        """
+        split = canonicalize_split_key(split)
+        plan, _ = self._step_settings(timescale, split=split)
+        dataset = self.step_candidate_dataset(
+            timescale=timescale,
+            split=split,
+            subset_band_ids=self._select_band_ids(plan, layers),
+            normalize_env=normalize_env,
+            normalize_movement=normalize_movement,
+            include_time=include_time,
+            include_observed_endpoint=include_observed_endpoint,
+        )
+        if len(dataset) == 0:
+            raise ValueError(
+                f"No forecast steps for study={self.study_id!r}, "
+                f"timescale={timescale!r}, split={split!r}"
+            )
+        if shuffle is None:
+            shuffle = split == "train"
+        return step_candidates.step_candidate_loader(
+            dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers,
+            device=torch.device("cpu"),
         )
 
     def compute_normalization_vals(

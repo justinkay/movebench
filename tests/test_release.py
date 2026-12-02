@@ -230,6 +230,7 @@ class ReleaseTest(unittest.TestCase):
                 )
                 self.assertEqual(ctor.call_args.kwargs["plan"].step_spec.step_time_s, 86400)
                 self.assertIs(ctor.call_args.kwargs["sampler_config"], sampler)
+                self.assertEqual(ctor.call_args.kwargs["prepared_timescale"], "1d" if version else None)
 
     def test_unversioned_dataset_defaults_are_preserved(self):
         self._install_study(self.data_root)

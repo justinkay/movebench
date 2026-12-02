@@ -108,13 +108,16 @@ class ContributedMethodsTest(unittest.TestCase):
         dataset.manifest, dataset.plan = self.manifest, object()
         dataset.c_env, dataset._n_individuals = 1, 0
         dataset.include_time, dataset.include_individual_id = True, False
+        dataset.include_observed_endpoint = True
         dataset.normalize_env, dataset._movement_stats = True, None
-        dataset._band_ids = ["band"]
+        dataset.band_ids = ["band"]
+        dataset._step_fields = {"point_id_start": torch.tensor([10, 20]), "individual_id": ["animal"] * 2}
         dataset._mean, dataset._std = torch.tensor([10.]), torch.tensor([2.])
         raw_env = torch.arange(10., 22., 2.).view(2, 1, 3)
         shared = {
             "step_length_m": torch.tensor([[1., 2., 3.], [3., 2., 1.]]),
             "turn_angle_rad": torch.zeros(2, 3),
+            "candidate_x_m": torch.zeros(2, 3), "candidate_y_m": torch.ones(2, 3),
             "timestamp_ns": torch.full((2,), 1_700_000_000_000_000_000),
         }
         dataset.reader = SimpleNamespace(

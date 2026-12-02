@@ -49,7 +49,7 @@ from movebench.layers.config import parse_layers_config
 from movebench.layers.download_zip import _install_files, download_release
 from movebench.layers.io import LayerIO
 from movebench.study import Study
-from movebench.trajectories import IntervalGapCutoffs, IntervalStepSupport, write_prepared_steps
+from movebench.trajectories import IntervalGapCutoffs, IntervalStepSupport, read_prepared_steps, write_prepared_steps
 
 
 def zip_bytes(members):
@@ -384,7 +384,8 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
         with self.assertRaisesRegex(ValueError, "at most one"):
             study.step_candidate_dataset(subset_env_layers=[], subset_band_ids=[])
         options = dict(study_dir=study.study_dir, trajectories_path=study.trajectories_path,
-                       plan=self.plans["1h"], sampler_config=self.sampler, split="train")
+                       plan=self.plans["1h"], sampler_config=self.sampler, split="train",
+                       prepared_timescale="1h")
         direct = StepCandidateDataset(**options, subset_env_layers=["dem", "landsat_ndvi"])
         self.assertEqual(direct.plan.band_ids_in_order(), ["dem.elevation", "landsat_ndvi.NDVI"])
         with self.assertRaisesRegex(ValueError, "canonical layer names"):
@@ -930,8 +931,8 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
                                          splits="test_temporal", layers="dem"), 0)
         layers = self.root / "dem-12h.yaml"
         layers.write_text("layers: [dem]\nraster_params:\n  buffer:\n    step_time: 12h\n")
-        for target in ("fit_interval_step_support", "select_step_starts_with_support"):
-            self.enterContext(patch(f"movebench.datasets.rasters.{target}", side_effect=AssertionError(target)))
+        for target in ("fit_train_step_support", "select_step_starts_with_support"):
+            self.enterContext(patch(f"movebench.trajectories.{target}", side_effect=AssertionError(target)))
         options = {
             "studies": ["mini"], "timescales": ["12h"], "splits": ["train", "test_temporal"],
             "release": "1.0.0", "data_root": self.destination,
@@ -1078,6 +1079,7 @@ class MarineReleaseDownloadTest(ReleaseDownloadFixture):
         self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
         directory = self.destination / "releases/1.0.0"
         definition = yaml.safe_load((directory / "release.yaml").read_text())
+        rows, support, _ = read_prepared_steps(directory / "studies/land", timescale="1h", splits=["train"])
         for marine, expected in (
             (False, ["dem.elevation", "landsat_ndvi.NDVI"]),
             (True, ["bathymetry.deptho", "chlorophyll_30d.chlor_a_mean"]),
@@ -1088,6 +1090,8 @@ class MarineReleaseDownloadTest(ReleaseDownloadFixture):
                 global_marine = marine if release is None else not marine
                 with self.subTest(marine=marine, release=release), patch(
                     "movebench.study.MARINE_STUDIES", ("land",) if global_marine else ()
+                ), patch(
+                    "movebench.datasets.step_candidates.load_step_rows", return_value=(rows, support)
                 ):
                     study = Study("land", release=release,
                                   data_root=self.destination if release else directory)
@@ -1097,6 +1101,9 @@ class MarineReleaseDownloadTest(ReleaseDownloadFixture):
                     )
                     self.assertEqual(dataset.plan.band_ids_in_order(), expected)
                     self.assertEqual(dataset.load_batch([0])["env"].shape, (1, 2, 2))
+                    if release is not None:
+                        loader = study.step_candidate_loader("1h", layers="lite")
+                        self.assertEqual(loader.dataset.band_ids, expected)
 
     def test_lite_downloads_marine_layers_from_release_membership(self):
         for kind in ("points", "rasters"):
