@@ -8,9 +8,20 @@ import numpy as np
 from pyproj import CRS, Geod
 
 LOCAL_GEOMETRY = "aeqd_wgs84_per_observation_v2"
+DEFAULT_OUTPUT_HW = (101, 101)
 MAX_LOCAL_RADIUS_M = 10_000_000.0
 
 _WGS84_GEOD = Geod(ellps="WGS84")
+
+
+def grid_pixel_size_m(*, output_hw: tuple[int, int], buffer_m: float) -> float:
+    """Grid spacing for the existing square movement-support extent."""
+    height, width = (int(output_hw[0]), int(output_hw[1]))
+    if height != width:
+        raise ValueError(f"expected square output_hw, got {list(output_hw)}")
+    if width < 2:
+        raise ValueError(f"expected output_hw width >= 2, got {list(output_hw)}")
+    return (2.0 * float(buffer_m)) / float(width - 1)
 
 
 def local_aeqd_proj4(center_lon: float, center_lat: float) -> str:

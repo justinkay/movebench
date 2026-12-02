@@ -94,8 +94,8 @@ class ReleaseDatasetsTest(unittest.TestCase):
 
     def forbid_preparation(self):
         for target in (
-            "movebench.datasets.rasters.fit_interval_step_support",
-            "movebench.datasets.rasters.select_step_starts_with_support",
+            "movebench.trajectories.fit_train_step_support",
+            "movebench.trajectories.select_step_starts_with_support",
             "movebench.datasets.deepssf_gpu.fit_interval_step_support",
             "movebench.datasets.deepssf_gpu.select_step_starts_with_support",
             "movebench.datasets.points.training_steps",

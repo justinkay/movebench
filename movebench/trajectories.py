@@ -625,3 +625,32 @@ def fit_train_step_support(
         support=support,
     )
     return support, train_steps
+
+
+def load_step_rows(
+    *,
+    study_dir: str | Path,
+    trajectories_path: str | Path,
+    split: str,
+    step_spec,
+    prepared_timescale: str | None = None,
+    selected_splits: list[str] | tuple[str, ...] | None = None,
+) -> tuple[pd.DataFrame, IntervalStepSupport]:
+    """Read released steps or select unversioned steps in the caller's context."""
+    split = canonicalize_split_key(split)
+    if prepared_timescale is not None:
+        rows, support, _ = read_prepared_steps(
+            Path(study_dir), timescale=prepared_timescale, splits=[split]
+        )
+    else:
+        trajectories = load_trajectories_csv(trajectories_path)
+        support, _ = fit_train_step_support(trajectories, step_spec=step_spec)
+        splits = [canonicalize_split_key(key) for key in (selected_splits or [split])]
+        source = trajectories.loc[trajectories[SET_COL].isin(splits)].copy()
+        rows = select_step_starts_with_support(
+            source,
+            step_time_s=int(step_spec.step_time_s),
+            gap_q=float(step_spec.gap_q),
+            support=support,
+        )
+    return rows.loc[rows[SET_COL] == split].reset_index(drop=True).copy(), support

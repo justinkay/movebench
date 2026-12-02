@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from movebench import paths
-from movebench.datasets import rasters, step_candidates
+from movebench.datasets import rasters, step_candidates, steps
 from movebench.features.config import SamplerConfig, load_sampler_config
+from movebench.geometry import DEFAULT_OUTPUT_HW
 from movebench.layers import REGISTRY
 from movebench.layers.config import _format_slug_duration, load_layers_config
 from movebench.layers.plan import LayerPlan
@@ -475,6 +476,55 @@ class Study:
             skip_existing=skip_existing,
         )
 
+    def step_loader(
+        self,
+        timescale: str,
+        *,
+        split: str = "train",
+        batch_size: int = 256,
+        shuffle: bool | None = None,
+        num_workers: int = 0,
+    ):
+        """Load forecast steps and incoming movement without environmental data.
+
+        Released studies use their saved steps. Unversioned studies select within
+        the requested split. By default, only training steps are shuffled.
+        """
+        split = canonicalize_split_key(split)
+        output_hw = DEFAULT_OUTPUT_HW
+        if self.release is not None:
+            preparation = json.loads(self.manifest_path.read_text())["preparation"][
+                timescale
+            ]
+            if preparation["status"] == "unsupported":
+                raise ValueError(
+                    f"Study {self.study_id!r} does not support timescale={timescale!r}: "
+                    f"{preparation['reason']}"
+                )
+            _, definition = load_release(self.release, data_root=self.data_root)
+            output_hw = tuple(
+                definition["timescales"][timescale].get("output_hw", DEFAULT_OUTPUT_HW)
+            )
+        plan = self.layer_plan(timescale=timescale)
+        dataset = steps.StepDataset(
+            study_dir=self.study_dir,
+            trajectories_path=self.trajectories_path,
+            split=split,
+            step_spec=plan.step_spec,
+            output_hw=output_hw,
+            prepared_timescale=timescale if self.release is not None else None,
+        )
+        if len(dataset) == 0:
+            raise ValueError(
+                f"No forecast steps for study={self.study_id!r}, "
+                f"timescale={timescale!r}, split={split!r}"
+            )
+        if shuffle is None:
+            shuffle = split == "train"
+        return steps.step_loader(
+            dataset, batch_size=batch_size, shuffle=shuffle, num_workers=num_workers
+        )
+
     def raster_dataset(
         self,
         *,
@@ -483,7 +533,7 @@ class Study:
         sampler_config: str | Path | SamplerConfig | None = None,
         timescale: str = "1h",
         mode: str = "points",
-        output_hw: tuple[int, int] = (101, 101),
+        output_hw: tuple[int, int] = DEFAULT_OUTPUT_HW,
         normalize: bool = True,
         selected_splits: list[str] | None = None,
     ):
@@ -517,7 +567,7 @@ class Study:
         layers_config: str | Path | None = None,
         sampler_config: str | Path | SamplerConfig | None = None,
         timescale: str = "1h",
-        output_hw: tuple[int, int] = (101, 101),
+        output_hw: tuple[int, int] = DEFAULT_OUTPUT_HW,
         normalize: bool = True,
         selected_splits: list[str] | None = None,
     ):

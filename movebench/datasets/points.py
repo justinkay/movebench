@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import csv
 import math
 from pathlib import Path
 from typing import Any, TypedDict
@@ -9,19 +8,14 @@ import numpy as np
 import pandas as pd
 import torch
 
+from movebench.datasets.steps import incoming_step_rows
 from movebench.datasets.types import DataSplit
 from movebench.features.points import PointStoreReader, restore_sampler_state
 from movebench.ssf_grid import _replay_sampler_state
 from movebench.trajectories import (
-    INDIVIDUAL_COL,
-    LAT_COL,
-    LON_COL,
-    POINT_ID_COL,
-    TIME_COL,
     IntervalStepSupport,
     bearing_rad,
     fit_train_step_support,
-    geodesic_distance_m,
     load_trajectories_csv,
     read_prepared_steps,
 )
@@ -40,45 +34,8 @@ def _step_context(shared: dict[str, torch.Tensor], trajectories_path: Path) -> P
     if point_ids is None:
         raise ValueError("point store shared rows missing point_id_start required by baselines")
 
-    rows: list[dict[str, object]] = []
-    with open(trajectories_path, "r", encoding="utf-8", newline="") as handle:
-        reader = csv.DictReader(handle)
-        for row in reader:
-            timestamp = str(row.get(TIME_COL, "")).strip()
-            if not timestamp:
-                continue
-            rows.append(
-                {
-                    "point_id": int(row[POINT_ID_COL]),
-                    "timestamp": timestamp,
-                    "lon": float(row[LON_COL]),
-                    "lat": float(row[LAT_COL]),
-                    "individual": str(row[INDIVIDUAL_COL]),
-                }
-            )
-
-    rows.sort(key=lambda row: (str(row["individual"]), str(row["timestamp"])))
-    prev_by_individual: dict[str, dict[str, object]] = {}
-    by_point: dict[int, dict[str, object]] = {}
-    for row in rows:
-        prev = prev_by_individual.get(str(row["individual"]))
-        if prev is None:
-            prev_step_length_m = float("nan")
-        else:
-            prev_step_length_m = float(
-                geodesic_distance_m(
-                    [float(prev["lat"])],
-                    [float(prev["lon"])],
-                    [float(row["lat"])],
-                    [float(row["lon"])],
-                )[0]
-            )
-        row["prev_step_length_m"] = prev_step_length_m
-        by_point[int(row["point_id"])] = row
-        prev_by_individual[str(row["individual"])] = row
-
     wanted = [int(point_id) for point_id in point_ids.tolist()]
-    selected_rows = [by_point[point_id] for point_id in wanted]
+    selected_rows = incoming_step_rows(trajectories_path, wanted)
     start_lon = [float(row["lon"]) for row in selected_rows]
     start_lat = [float(row["lat"]) for row in selected_rows]
 

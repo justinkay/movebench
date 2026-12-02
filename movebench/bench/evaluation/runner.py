@@ -18,6 +18,7 @@ from movebench.features.points import point_store_manifest_path
 from movebench.geometry import (
     LOCAL_GEOMETRY,
     centered_grid_coordinates_m,
+    grid_pixel_size_m,
     local_xy_m_from_lonlat,
 )
 from movebench.trajectories import (
@@ -61,22 +62,13 @@ def _truth_xy_m_for_step(
     return torch.tensor([float(x_m), float(y_m)], dtype=torch.float64)
 
 
-def _support_pixel_size_m(*, output_hw: tuple[int, int], buffer_m: float) -> float:
-    height, width = (int(output_hw[0]), int(output_hw[1]))
-    if height != width:
-        raise ValueError(f"expected square output_hw, got {list(output_hw)}")
-    if width < 2:
-        raise ValueError(f"expected output_hw width >= 2, got {list(output_hw)}")
-    return (2.0 * float(buffer_m)) / float(width - 1)
-
-
 def _support_row_col(
     truth_xy_m: torch.Tensor,
     *,
     output_hw: tuple[int, int],
     buffer_m: float,
 ) -> tuple[int, int]:
-    pixel_size_m = _support_pixel_size_m(output_hw=output_hw, buffer_m=buffer_m)
+    pixel_size_m = grid_pixel_size_m(output_hw=output_hw, buffer_m=buffer_m)
     rr = math.floor(
         (float(buffer_m) + 0.5 * pixel_size_m - float(truth_xy_m[1])) / pixel_size_m
     )
@@ -381,7 +373,7 @@ def _score_split(
         data_root=run_payload.get("data_root"),
     )
     output_hw = tuple(int(v) for v in timescale["output_hw"])
-    expected_pixel_size_m = _support_pixel_size_m(
+    expected_pixel_size_m = grid_pixel_size_m(
         output_hw=output_hw,
         buffer_m=float(buffer_m),
     )

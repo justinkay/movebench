@@ -11,7 +11,7 @@ import movebench.release as releases
 from movebench.datasets.deepssf_wds_cache import deepssf_wds_cache_hash
 from movebench.features.config import load_sampler_config
 from movebench.features.points import resolve_sampler_hash
-from movebench.geometry import LOCAL_GEOMETRY
+from movebench.geometry import DEFAULT_OUTPUT_HW, LOCAL_GEOMETRY
 from movebench.layers.config import load_layers_config
 from movebench.layers.selection import COVARIATE_SETS, select_band_ids
 from movebench.study import MARINE_STUDIES, is_named_study_set
@@ -34,7 +34,7 @@ TIMESCALES: dict[str, dict[str, object]] = {
         "alphaearth_layers_config": f"configs/layers/alphaearth_only_{key}_{key}.yaml",
         "marine_layers_config": f"configs/layers/all_ae_plus_marine_{key}_{key}.yaml",
         "sampler_config": "configs/samplers/issf_defaults.yaml",
-        "output_hw": (101, 101),
+        "output_hw": DEFAULT_OUTPUT_HW,
         "normalize": True,
         "samples_per_shard": 256,
         "spatial_dtype": "float16",

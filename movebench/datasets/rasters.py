@@ -21,6 +21,8 @@ from movebench.datasets.types import DataSplit
 from movebench.features.config import SamplerConfig
 from movebench.features.normalization import load_points_normalization_mean_std
 from movebench.geometry import (
+    DEFAULT_OUTPUT_HW,
+    grid_pixel_size_m,
     local_aeqd_crs,
     local_bounds_to_wgs84_parts,
     local_xy_m_from_lonlat,
@@ -38,10 +40,8 @@ from movebench.trajectories import (
     SET_COL,
     TIME_COL,
     canonicalize_split_key,
-    fit_interval_step_support,
+    load_step_rows,
     load_trajectories_csv,
-    read_prepared_steps,
-    select_step_starts_with_support,
 )
 
 
@@ -91,7 +91,7 @@ class RasterDataset(Dataset):
         split: str,
         plan: LayerPlan,
         sampler_config: SamplerConfig | None = None,
-        output_hw: tuple[int, int] = (101, 101),
+        output_hw: tuple[int, int] = DEFAULT_OUTPUT_HW,
         normalize: bool = True,
         mode: Literal["points", "steps"] = "points",
         selected_splits: list[str] | None = None,
@@ -172,40 +172,14 @@ class RasterDataset(Dataset):
                     "RasterDataset(mode='steps') requires output_hw >= (2,2) to define a pixel size. "
                     f"Got output_hw={self.output_hw}."
                 )
-            if prepared_timescale is not None:
-                steps, support, _ = read_prepared_steps(
-                    self.study_dir, timescale=prepared_timescale, splits=[self.split]
-                )
-            else:
-                print('No prepared step files supplied to RasterDataset. Generating steps dynamically.')
-                df_train = df_all[df_all[SET_COL] == "train"].copy()
-                if len(df_train) == 0:
-                    raise ValueError(
-                        "RasterDataset(mode='steps') requires a non-empty train split in trajectories.csv to define a "
-                        "deterministic chip extent. "
-                        f"Found no rows for set='train' in {self.trajectories_path}."
-                    )
-                support = fit_interval_step_support(
-                    df_train,
-                    step_time_s=int(self.plan.step_spec.step_time_s),
-                    gap_q=float(self.plan.step_spec.gap_q),
-                    step_q=float(self.plan.step_spec.step_q),
-                    max_step_q=float(self.plan.step_spec.max_step_q),
-                    step_multiplier=float(self.plan.step_spec.step_multiplier),
-                )
-
-                steps_source_df = split_df
-                if self.selected_splits:
-                    steps_source_df = df_all[
-                        df_all[SET_COL].isin(self.selected_splits)
-                    ].copy()
-                steps = select_step_starts_with_support(
-                    steps_source_df,
-                    step_time_s=int(self.plan.step_spec.step_time_s),
-                    gap_q=float(self.plan.step_spec.gap_q),
-                    support=support,
-                )
-            steps = steps[steps[SET_COL] == self.split].reset_index(drop=True).copy()
+            steps, support = load_step_rows(
+                study_dir=self.study_dir,
+                trajectories_path=self.trajectories_path,
+                split=self.split,
+                step_spec=self.plan.step_spec,
+                prepared_timescale=prepared_timescale,
+                selected_splits=self.selected_splits,
+            )
             if len(steps) == 0:
                 raise ValueError(
                     f"No valid step starts found for split={split!r} in {self.trajectories_path}"
@@ -269,16 +243,7 @@ class RasterDataset(Dataset):
         """Meters/pixel for the deterministic local AEQD step grid."""
         if self.mode != "steps":
             raise AttributeError("pixel_size_m is only available when mode='steps'")
-        H, W = self.output_hw
-        if H != W:
-            raise ValueError(
-                f"pixel_size_m requires square output_hw; got {self.output_hw}."
-            )
-        if W < 2:
-            raise ValueError(
-                f"pixel_size_m requires W>=2; got output_hw={self.output_hw}."
-            )
-        return (2.0 * float(self.step_buffer_m)) / (float(W) - 1.0)
+        return grid_pixel_size_m(output_hw=self.output_hw, buffer_m=self.step_buffer_m)
 
     def _select_reference_layer(self) -> str:
         layers = list(self.plan.layers_in_order)

@@ -36,6 +36,16 @@ class PointInputs(TypedDict):
     prepared_timescale: NotRequired[str]
 
 
+class StepInputs(TypedDict):
+    kind: Literal["steps"]
+    study_dir: Path
+    trajectories_path: Path
+    plan: LayerPlan
+    sampler: SamplerConfig
+    prepared_timescale: NotRequired[str]
+    selected_splits: NotRequired[tuple[str, ...]]
+
+
 class WDSInputs(TypedDict):
     kind: Literal["wds"]
     study_dir: Path
@@ -66,7 +76,7 @@ class SplitMetadata(TypedDict):
 class DataSplit:
     split_key: str
     metadata: SplitMetadata
-    inputs: PointInputs | WDSInputs | GPUInputs
+    inputs: StepInputs | PointInputs | WDSInputs | GPUInputs
 
 
 @dataclass(frozen=True)
