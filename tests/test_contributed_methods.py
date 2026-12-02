@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,7 +12,7 @@ from torch.utils.data import Dataset, default_collate
 from examples import candidate_method, origin_method
 from movebench.bench import artifacts, config, planning, report, results, run, run_state
 from movebench.bench.evaluation import runner as evaluation
-from movebench.datasets.ssf import iSSFDataset
+from movebench.datasets.step_candidates import StepCandidateDataset
 from movebench.geometry import LOCAL_GEOMETRY
 
 
@@ -36,6 +37,8 @@ class TinyGrid(Dataset):
 
 class ContributedMethodsTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("SLURM_JOB_ID", None)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -98,11 +101,11 @@ class ContributedMethodsTest(unittest.TestCase):
         self.assertNotIn("example_origin", report.METHOD_COLORS)
 
     def test_candidate_example_uses_model_batches_and_restores_without_updates(self):
-        dataset = iSSFDataset.__new__(iSSFDataset)
+        dataset = StepCandidateDataset.__new__(StepCandidateDataset)
         dataset.manifest, dataset.plan = self.manifest, object()
         dataset.c_env, dataset._n_individuals = 1, 0
         dataset.include_time, dataset.include_individual_id = True, False
-        dataset.normalize, dataset._movement_stats = True, None
+        dataset.normalize_env, dataset._movement_stats = True, None
         dataset._band_ids = ["band"]
         dataset._mean, dataset._std = torch.tensor([10.]), torch.tensor([2.])
         raw_env = torch.arange(10., 22., 2.).view(2, 1, 3)
@@ -116,7 +119,7 @@ class ContributedMethodsTest(unittest.TestCase):
             load_shared_rows=lambda **kw: {key: shared[key][kw["row_idxs"]] for key in kw["keys"]},
         )
         batches = []
-        assemble = iSSFDataset.make_model_batch
+        assemble = StepCandidateDataset.make_model_batch
 
         def record(dataset, **kwargs):
             batch = assemble(dataset, **kwargs)
@@ -124,12 +127,12 @@ class ContributedMethodsTest(unittest.TestCase):
             return batch
 
         with (
-            patch.object(candidate_method, "candidate_dataset", return_value=dataset),
+            patch.object(candidate_method, "step_candidate_dataset", return_value=dataset),
             patch.object(candidate_method, "training_steps", return_value=(None, pd.DataFrame({
                 "step_length_m": [1., 2.], "turn_angle_rad": [0., .5],
             }))),
             patch.object(candidate_method, "grid_dataset", return_value=TinyGrid()),
-            patch.object(iSSFDataset, "make_model_batch", record),
+            patch.object(StepCandidateDataset, "make_model_batch", record),
         ):
             payload, summary, frame = self.execute("example_candidates")
             self.assertEqual(summary["train_steps"], 1)

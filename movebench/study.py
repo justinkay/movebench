@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from movebench import paths
+from movebench.datasets import rasters, step_candidates
 from movebench.features.config import SamplerConfig, load_sampler_config
 from movebench.layers import REGISTRY
 from movebench.layers.config import _format_slug_duration, load_layers_config
@@ -474,7 +475,7 @@ class Study:
             skip_existing=skip_existing,
         )
 
-    def chip_dataset(
+    def raster_dataset(
         self,
         *,
         split: str = "train",
@@ -486,15 +487,13 @@ class Study:
         normalize: bool = True,
         selected_splits: list[str] | None = None,
     ):
-        from movebench.datasets.chips import ChipDataset
-
         plan = self.layer_plan(layers_config, timescale=timescale)
         sampler = (
             None
             if sampler_config is None and self.release is None
             else self._load_sampler(sampler_config)
         )
-        return ChipDataset(
+        return rasters.RasterDataset(
             study_dir=self.study_dir,
             trajectories_path=self.trajectories_path,
             split=split,
@@ -524,7 +523,7 @@ class Study:
     ):
         from movebench.datasets.deepssf import DeepSSFDataset
 
-        chips = self.chip_dataset(
+        rasters = self.raster_dataset(
             split=split,
             layers_config=layers_config,
             sampler_config=self._load_sampler(sampler_config),
@@ -534,7 +533,7 @@ class Study:
             normalize=normalize,
             selected_splits=selected_splits,
         )
-        return DeepSSFDataset(chips)
+        return DeepSSFDataset(rasters)
 
     def moveformer_dataset(
         self,
@@ -568,22 +567,20 @@ class Study:
             subset_band_ids=subset_band_ids,
         )
 
-    def issf_dataset(
+    def step_candidate_dataset(
         self,
         *,
         split: str = "train",
         layers_config: str | Path | None = None,
         sampler_config: str | Path | SamplerConfig | None = None,
         timescale: str = "1h",
-        normalize: bool = True,
+        normalize_env: bool = True,
         subset_env_layers: list[str] | None = None,
         subset_band_ids: list[str] | None = None,
         normalize_movement: bool = True,
         include_time: bool = False,
         movement_stats: dict[str, float] | None = None,
     ):
-        from movebench.datasets.ssf import iSSFDataset
-
         if subset_env_layers is not None and subset_band_ids is not None:
             raise ValueError("Pass at most one of subset_env_layers or subset_band_ids")
         plan = self.layer_plan(layers_config, timescale=timescale)
@@ -596,13 +593,13 @@ class Study:
                 plan, subset_env_layers, marine=self.study_id in marine_studies
             )
         sampler = self._load_sampler(sampler_config)
-        return iSSFDataset(
+        return step_candidates.StepCandidateDataset(
             study_dir=self.study_dir,
             trajectories_path=self.trajectories_path,
             plan=plan,
             sampler_config=sampler,
             split=split,
-            normalize=normalize,
+            normalize_env=normalize_env,
             subset_band_ids=subset_band_ids,
             normalize_movement=normalize_movement,
             include_time=include_time,

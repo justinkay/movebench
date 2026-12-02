@@ -18,7 +18,7 @@ from x_transformers.x_transformers import AttentionLayers
 
 import movebench.ssf_grid as ssf_grid
 from movebench.bench.moveformer_taxa import moveformer_taxon_for_study
-from movebench.datasets.chips import grid_dataset
+from movebench.datasets.rasters import grid_dataset
 from movebench.datasets.moveformer import (
     MoveFormerPointStoreDataset,
     sequence_dataset,
@@ -234,7 +234,7 @@ def _grid_step_rows_by_point_id(
     grid_dataset,
 ) -> dict[int, tuple[int, Any]]:
     rows = {}
-    for idx, row in enumerate(grid_dataset.chips.step_starts_df.itertuples(index=False)):
+    for idx, row in enumerate(grid_dataset.rasters.step_starts_df.itertuples(index=False)):
         point_id = int(row.point_id_start)
         if point_id in rows:
             raise ValueError(f"Duplicate grid step point_id_start {point_id}")

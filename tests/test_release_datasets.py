@@ -13,9 +13,11 @@ import yaml
 
 from movebench.bench import artifacts, config
 from movebench.bench.evaluation import runner as evaluation
-from movebench.datasets import deepssf_gpu, points, rasters
+from movebench.datasets import deepssf_gpu, points
+from movebench.datasets.rasters import StepRasterDataset
 from movebench.datasets.types import DataSplit
 from movebench.features.points import restore_sampler_state
+from movebench.models import deepssf, moveformer
 from movebench.models.baselines import RandomWalk
 from movebench.study import Study
 from movebench.trajectories import read_prepared_steps
@@ -92,8 +94,8 @@ class ReleaseDatasetsTest(unittest.TestCase):
 
     def forbid_preparation(self):
         for target in (
-            "movebench.datasets.chips.fit_interval_step_support",
-            "movebench.datasets.chips.select_step_starts_with_support",
+            "movebench.datasets.rasters.fit_interval_step_support",
+            "movebench.datasets.rasters.select_step_starts_with_support",
             "movebench.datasets.deepssf_gpu.fit_interval_step_support",
             "movebench.datasets.deepssf_gpu.select_step_starts_with_support",
             "movebench.datasets.points.training_steps",
@@ -115,10 +117,15 @@ class ReleaseDatasetsTest(unittest.TestCase):
                     plan=self.plan, splits=[split], catalog=self.catalog,
                     output_hw=(5, 5), prepared_timescale="1h",
                 )[split]
-                pd.testing.assert_frame_equal(cpu.chips.step_starts_df, expected, check_exact=True)
-                self.assertEqual(cpu.chips.step_buffer_m, self.support.max_step_length_m)
+                pd.testing.assert_frame_equal(cpu.rasters.step_starts_df, expected, check_exact=True)
+                grid = StepRasterDataset(cpu.rasters, include_env=False)
+                self.assertEqual(
+                    list(moveformer._grid_step_rows_by_point_id(grid)),
+                    expected["point_id_start"].tolist(),
+                )
+                self.assertEqual(cpu.rasters.step_buffer_m, self.support.max_step_length_m)
                 self.assertEqual(gpu.step_buffer_m, self.support.max_step_length_m)
-                self.assertEqual(gpu.pixel_size_m, cpu.chips.pixel_size_m)
+                self.assertEqual(gpu.pixel_size_m, cpu.rasters.pixel_size_m)
                 self.assertEqual(gpu.point_ids.tolist(), expected["point_id_start"].tolist())
                 np.testing.assert_array_equal(
                     gpu.endpoints, expected[["end_lon", "end_lat"]].to_numpy()
@@ -126,7 +133,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
                 torch.testing.assert_close(gpu.scalars, cpu._time)
                 torch.testing.assert_close(gpu.bearing[:, 0], cpu._bearing)
         expected, support, _ = read_prepared_steps(self.study.study_dir, timescale="12h", splits=["train"])
-        explicit = self.study.chip_dataset(
+        explicit = self.study.raster_dataset(
             layers_config=self.root / "layers-12h.yaml", mode="steps", normalize=False
         )
         pd.testing.assert_frame_equal(
@@ -155,10 +162,10 @@ class ReleaseDatasetsTest(unittest.TestCase):
             "channel_indices": [0], "selected_splits": ("train", "test_temporal"),
         }
         with (
-            patch.object(rasters, "AlphaEarthGPUCache"),
-            patch.object(rasters, "make_deepssf_gpu_loader", return_value=[]),
+            patch.object(deepssf, "AlphaEarthGPUCache"),
+            patch.object(deepssf, "make_deepssf_gpu_loader", return_value=[]),
         ):
-            prepared = rasters.PreparedRasters(
+            prepared = deepssf.PreparedRasters(
                 DataSplit("train", self.metadata, inputs),
                 batch_size=2, seed=0, device=torch.device("cpu"),
             )
@@ -192,7 +199,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
 
     def test_unversioned_preparation_and_raw_point_mode_keep_their_existing_rows(self):
         unversioned = Study("fixture", release=None, data_root=self.data_root)
-        dataset = unversioned.chip_dataset(
+        dataset = unversioned.raster_dataset(
             layers_config=self.root / "layers-1h.yaml", mode="steps", normalize=False
         )
         self.assertEqual(dataset.step_starts_df["point_id_start"].tolist(), [20])
@@ -205,7 +212,7 @@ class ReleaseDatasetsTest(unittest.TestCase):
         np.testing.assert_array_equal(state["valid_turns"], expected["valid_turns"])
         self.forbid_preparation()
         self.study.manifest_path.unlink()
-        raw = self.study.chip_dataset(mode="points", normalize=False)
+        raw = self.study.raster_dataset(mode="points", normalize=False)
         self.assertEqual([row.point_id for row in raw._rows], [80, 20, 70, 10, 180, 120, 170, 110])
 
     def test_benchmark_counts_and_answers_use_each_releases_saved_steps(self):

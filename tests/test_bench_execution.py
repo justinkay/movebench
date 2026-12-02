@@ -1,6 +1,7 @@
 import copy
 import gzip
 import json
+import os
 import signal
 import tempfile
 import unittest
@@ -38,6 +39,8 @@ class OriginMethod:
 
 class BenchExecutionTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("SLURM_JOB_ID", None)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)

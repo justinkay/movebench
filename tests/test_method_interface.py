@@ -21,7 +21,7 @@ class MethodInterfaceTest(unittest.TestCase):
         )
         with (
             patch.object(baselines, "training_sampler") as sampler,
-            patch.object(ssf, "candidate_dataset") as candidates,
+            patch.object(ssf, "step_candidate_dataset") as candidates,
             patch.object(deepssf, "PreparedRasters") as rasters,
             patch.object(moveformer, "sequence_dataset") as sequences,
             patch.object(torch.cuda, "is_available") as cuda,
@@ -62,6 +62,35 @@ class MethodInterfaceTest(unittest.TestCase):
         for call in predict.call_args_list:
             self.assertIs(call.kwargs["sampler_state"], state)
 
+    def test_prepared_rasters_reuses_wds_training_loader_and_keeps_evaluation_order(self):
+        inputs = {
+            "kind": "wds", "channel_indices": [2, 0],
+            "cache_manifests": {
+                split: {"cache_dir": Path(split), "manifest": {
+                    "sample_identity": "point_id_start", "pixel_size_m": 100., "num_samples": 7,
+                }} for split in ("train", "test_temporal")
+            },
+        }
+        train = DataSplit("train", {"output_hw": (5, 5)}, inputs)
+        loaders = [object(), object(), object()]
+        with (
+            patch.object(deepssf, "make_deepssf_wds_loader", side_effect=loaders) as make_loader,
+            patch.object(deepssf, "build_deepssf_gpu_datasets", side_effect=AssertionError("GPU setup")),
+        ):
+            prepared = deepssf.PreparedRasters(train, batch_size=2, seed=7, device=torch.device("cpu"))
+            self.assertIs(prepared.loader("train", shuffle=True), loaders[0])
+            self.assertIs(prepared.loader("train", shuffle=True), loaders[0])
+            self.assertIs(prepared.loader("train", shuffle=False), loaders[1])
+            self.assertIs(prepared.loader("test_temporal", shuffle=False), loaders[2])
+        self.assertEqual(prepared.steps_per_epoch, 4)
+        self.assertEqual(prepared.pixel_size_m, 100.)
+        self.assertEqual(prepared.channel_indices, [2, 0])
+        self.assertEqual(make_loader.call_count, 3)
+        self.assertGreater(make_loader.call_args_list[0].kwargs["shuffle_buffer"], 0)
+        for call in make_loader.call_args_list[1:]:
+            self.assertEqual(call.kwargs["shardshuffle"], 0)
+            self.assertEqual(call.kwargs["shuffle_buffer"], 0)
+
     def test_issf_defers_prediction_support_and_reuses_split_datasets(self):
         train = DataSplit("train", {}, {"point_stores": {"train": {"manifest": object()}}})
         validation = DataSplit("test_temporal", {}, train.inputs)
@@ -69,9 +98,9 @@ class MethodInterfaceTest(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as directory,
             patch.object(torch.multiprocessing, "set_sharing_strategy") as sharing,
-            patch.object(ssf, "candidate_dataset", return_value=dataset) as candidates,
-            patch.object(ssf, "candidate_loader", return_value=[]),
-            patch.object(ssf, "candidate_eval_loader", return_value=[]),
+            patch.object(ssf, "step_candidate_dataset", return_value=dataset) as candidates,
+            patch.object(ssf, "step_candidate_loader", return_value=[]),
+            patch.object(ssf, "step_candidate_eval_loader", return_value=[]),
             patch.object(ssf, "fit_or_restore", return_value={
                 "completed_steps": 2, "best_step": 1,
                 "train_metrics": {}, "eval_metrics": {},

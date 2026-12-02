@@ -94,7 +94,7 @@ With `MOVEBENCH_DATA_ROOT` still set, load the downloaded point data like this:
 from movebench import Study
 
 study = Study("acacio_967b7813", release="1.0.0")
-dataset = study.issf_dataset(
+dataset = study.step_candidate_dataset(
     timescale="12h", split="train", subset_env_layers=["landsat_ndvi", "dem"],
 )
 batch = dataset.load_batch([0])
@@ -427,20 +427,20 @@ If you use PyTorch, keep the network on your method object, such as `self.model_
 
 For a method trained on one study, `train`, `validation`, and `data` are [DataSplit](movebench/datasets/types.py) objects. A split is one part of a study's data, such as its training observations or its temporal test set. `validation` can be `None` if the method does not need it.
 
-Each object tells you which split it describes (`split_key`), the study and environmental variables it uses (`metadata`), and where to find the prepared data (`inputs`). It does not load all the observations into memory. Use the helpers in `movebench.datasets` to read the data in the form your model needs:
+Each object tells you which split it describes (`split_key`), the study and environmental variables it uses (`metadata`), and where to find the prepared data (`inputs`). It does not load all the observations into memory. Use these helpers to read the data in the form your model needs:
 
 | What you need | Helper |
 | --- | --- |
 | Observation IDs and the animal's previous movement | `points.point_context(data)` |
 | Movement steps from the training data | `points.training_steps(train)` |
-| Features at possible next locations, including the observed location | `ssf.candidate_dataset(data)` and `candidate_loader(...)` |
-| Environmental features on a grid around each observation | `chips.grid_dataset(data, ...)` |
-| Prepared images for deepSSF | `rasters.PreparedRasters(train, ...)` |
+| Features at possible next locations, including the observed location | `step_candidates.step_candidate_dataset(data)` and `step_candidate_loader(...)` |
+| Environmental features on a grid around each observation | `rasters.grid_dataset(data, ...)` |
+| Prepared images for deepSSF | `models.deepssf.PreparedRasters(train, ...)` |
 | Sequences of observations for MoveFormer | `moveformer.sequence_dataset(data, ...)` and `sequence_loader(...)` |
 
 The candidate example shows how to use these helpers together. During training, the candidate loader reads and normalizes environmental features, then calls `make_model_batch` to assemble the model's inputs. For each observation, the observed next location is the last candidate. During prediction, `build_ssf_grid_artifact` uses the same `make_model_batch` function for the grid cells. This keeps the environmental, movement, and optional time features consistent between training and prediction.
 
-If you call `make_model_batch` directly, pass environmental features that have already been normalized. For a batch with `N` observations, `C` environmental variables, and `P` possible locations, `env` and its validity mask have shape `[N, C, P]`; distances and angles have shape `[N, P]`. The function assembles the features without normalizing them again. See [ssf.py](movebench/datasets/ssf.py) for the `timestamp_ns` argument used when `include_time=True`.
+If you call `make_model_batch` directly, pass environmental features that have already been normalized. For a batch with `N` observations, `C` environmental variables, and `P` possible locations, `env` and its validity mask have shape `[N, C, P]`; distances and angles have shape `[N, P]`. The function assembles the features without normalizing them again. See [step_candidates.py](movebench/datasets/step_candidates.py) for the `timestamp_ns` argument used when `include_time=True`.
 
 ### Return predictions
 

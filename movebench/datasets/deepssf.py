@@ -1,4 +1,4 @@
-"""deepSSF dataset wrapper on top of ChipDataset(mode='steps').
+"""deepSSF dataset wrapper on top of RasterDataset(mode='steps').
 
 deepSSF is trained/evaluated on a per-chip (H,W) grid with a one-hot target at
 the observed endpoint pixel.
@@ -13,7 +13,7 @@ import pandas as pd
 import torch
 from torch.utils.data import Dataset
 
-from movebench.datasets.chips import ChipDataset
+from movebench.datasets.rasters import RasterDataset
 
 
 def _bearing_movebench_to_deepssf(bearing_north0: np.ndarray) -> np.ndarray:
@@ -57,18 +57,18 @@ def _time_features_notebook_order(timestamps: pd.Series) -> torch.Tensor:
 
 
 class DeepSSFDataset(Dataset):
-    """Wrap a ChipDataset(mode='steps') to provide deepSSF model inputs."""
+    """Wrap a RasterDataset(mode='steps') to provide deepSSF model inputs."""
 
-    def __init__(self, chips: ChipDataset) -> None:
-        if getattr(chips, "mode", None) != "steps":
-            raise ValueError("DeepSSFDataset requires ChipDataset(mode='steps')")
-        self.chips = chips
+    def __init__(self, rasters: RasterDataset) -> None:
+        if getattr(rasters, "mode", None) != "steps":
+            raise ValueError("DeepSSFDataset requires RasterDataset(mode='steps')")
+        self.rasters = rasters
 
-        steps = chips.step_starts_df
+        steps = rasters.step_starts_df
         for col in ("timestamp", "start_bearing"):
             if col not in steps.columns:
                 raise ValueError(
-                    f"ChipDataset.step_starts_df missing required column: {col!r}"
+                    f"RasterDataset.step_starts_df missing required column: {col!r}"
                 )
 
         bearing_north0 = steps["start_bearing"].to_numpy(dtype=np.float64, copy=False)
@@ -79,21 +79,21 @@ class DeepSSFDataset(Dataset):
 
         self._time = _time_features_notebook_order(steps["timestamp"])  # (N,4)
 
-        if int(len(self._bearing)) != int(len(self.chips)) or int(
+        if int(len(self._bearing)) != int(len(self.rasters)) or int(
             self._time.shape[0]
-        ) != int(len(self.chips)):
+        ) != int(len(self.rasters)):
             raise RuntimeError(
-                "Internal error: ChipDataset length does not match step_starts_df length "
-                f"(chips={len(self.chips)} steps={len(steps)})"
+                "Internal error: RasterDataset length does not match step_starts_df length "
+                f"(rasters={len(self.rasters)} steps={len(steps)})"
             )
 
     def __len__(self) -> int:
-        return len(self.chips)
+        return len(self.rasters)
 
     def __getitem__(
         self, idx: int
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        spatial, _valid, target, _xfm, _crs = self.chips[int(idx)]
+        spatial, _valid, target, _xfm, _crs = self.rasters[int(idx)]
         spatial = spatial.to(dtype=torch.float32)
         target = target.to(dtype=torch.float32)
 

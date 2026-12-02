@@ -71,7 +71,7 @@ sharing.assert_not_called()
     def test_input_records_do_not_import_dataset_implementations(self):
         self._check_imports(
             ["movebench.datasets.types"],
-            ["torch", "movebench.datasets.ssf", "movebench.datasets.deepssf_gpu"],
+            ["torch", "movebench.datasets.step_candidates", "movebench.datasets.deepssf_gpu"],
         )
 
     def test_read_only_modules_do_not_import_execution(self):
@@ -82,6 +82,13 @@ sharing.assert_not_called()
                     forbidden.append("movebench.bench.planning")
                 self._check_imports([f"movebench.bench.{name}"], forbidden)
 
+    def test_generic_datasets_do_not_import_deepssf_setup(self):
+        self._check_imports(
+            ["movebench.datasets.rasters", "movebench.datasets.step_candidates"],
+            ["movebench.models.deepssf", "movebench.datasets.deepssf_gpu",
+             "movebench.datasets.deepssf_wds_cache", "ee"],
+        )
+
     def test_execution_and_reporting_import_in_either_order(self):
         modules = [
             "movebench.bench.results",
@@ -89,12 +96,11 @@ sharing.assert_not_called()
             "movebench.bench.report",
             "movebench.bench.summary",
             "movebench.bench.evaluation.runner",
-            "movebench.datasets.chips",
-            "movebench.datasets.ssf",
+            "movebench.datasets.rasters",
+            "movebench.datasets.step_candidates",
             "movebench.datasets.moveformer",
             "movebench.datasets.deepssf",
             "movebench.datasets.deepssf_gpu",
-            "movebench.datasets.rasters",
             "movebench.datasets.points",
             "movebench.models.ssf",
             "movebench.models.moveformer",

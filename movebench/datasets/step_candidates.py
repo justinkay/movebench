@@ -1,4 +1,4 @@
-"""SSF/iSSF datasets backed by extracted point feature stores."""
+"""Step candidate datasets backed by extracted point feature stores."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from movebench.layers.plan import LayerPlan
 from movebench.layers.selection import select_band_ids, subset_plan
 
 
-class iSSFDataset(Dataset):
+class StepCandidateDataset(Dataset):
     """Parametric iSSF dataset that loads only the requested batch rows."""
 
     def __init__(
@@ -35,7 +35,7 @@ class iSSFDataset(Dataset):
         plan: LayerPlan,
         sampler_config: SamplerConfig,
         split: str,
-        normalize: bool = True,
+        normalize_env: bool = True,
         subset_env_layers: list[str] | None = None,
         subset_band_ids: list[str] | None = None,
         normalize_movement: bool = True,
@@ -45,7 +45,7 @@ class iSSFDataset(Dataset):
         del trajectories_path
         if str(sampler_config.type) != "parametric":
             raise ValueError(
-                f"iSSFDataset requires a parametric sampler_config, got {sampler_config.type!r}"
+                f"StepCandidateDataset requires a parametric sampler_config, got {sampler_config.type!r}"
             )
         self.study_dir = Path(study_dir)
         self.split = str(split)
@@ -71,13 +71,13 @@ class iSSFDataset(Dataset):
         self.manifest = manifest
         self.reader = PointStoreReader(store_dir=store_dir, manifest=manifest)
         self.sampler_hash = str(manifest.sampler_hash)
-        self.normalize = bool(normalize)
+        self.normalize_env = bool(normalize_env)
         self.normalize_movement = bool(normalize_movement)
         self.include_time = bool(include_time)
         self.c_env = int(self.plan.num_channels())
         self._band_ids = self.plan.band_ids_in_order()
 
-        if self.normalize:
+        if self.normalize_env:
             self._mean, self._std = load_points_normalization_mean_std(
                 study_dir=self.study_dir,
                 plan=self.plan,
@@ -156,7 +156,7 @@ class iSSFDataset(Dataset):
             band_ids=self._band_ids,
             row_idxs=idxs,
         )
-        if self.normalize:
+        if self.normalize_env:
             assert self._mean is not None
             assert self._std is not None
             env = (env - self._mean.view(1, -1, 1)) / self._std.view(1, -1, 1)
@@ -209,10 +209,10 @@ class iSSFDataset(Dataset):
         return self.load_batch(indices)
 
 
-def candidate_dataset(
+def step_candidate_dataset(
     data: DataSplit, *, include_time: bool = False
-) -> iSSFDataset:
-    return iSSFDataset(
+) -> StepCandidateDataset:
+    return StepCandidateDataset(
         study_dir=data.inputs["study_dir"],
         trajectories_path=data.inputs["trajectories_path"],
         plan=data.inputs["plan"],
@@ -227,7 +227,7 @@ def _base_dataset(ds):
     return ds.dataset if isinstance(ds, Subset) else ds
 
 
-def candidate_loader(
+def step_candidate_loader(
     dataset,
     *,
     batch_size: int,
@@ -248,8 +248,8 @@ def candidate_loader(
     )
 
 
-def candidate_eval_loader(
-    dataset: iSSFDataset,
+def step_candidate_eval_loader(
+    dataset: StepCandidateDataset,
     *,
     batch_size: int,
     seed: int,
@@ -258,7 +258,7 @@ def candidate_eval_loader(
     device: torch.device,
 ) -> DataLoader:
     if max_items is None:
-        return candidate_loader(
+        return step_candidate_loader(
             dataset,
             batch_size=batch_size,
             shuffle=False,
@@ -269,7 +269,7 @@ def candidate_eval_loader(
     g = torch.Generator(device="cpu")
     g.manual_seed(int(seed))
     subset = Subset(dataset, torch.randperm(len(dataset), generator=g)[:k].tolist())
-    return candidate_loader(
+    return step_candidate_loader(
         subset,
         batch_size=batch_size,
         shuffle=False,

@@ -12,6 +12,8 @@ dependencies = [
   "PyYAML",
   "numpy",
   "pandas",
+  "pyproj",
+  "rasterio",
   "requests",
   "scipy",
   "torch",
@@ -31,8 +33,6 @@ plotting = [
   "cartopy",
   "ipykernel",
   "matplotlib",
-  "pyproj",
-  "rasterio",
 ]
 
 apps = [

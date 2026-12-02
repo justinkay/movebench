@@ -8,7 +8,7 @@ import torch
 from scipy import stats
 from tqdm import tqdm
 
-from movebench.datasets.chips import make_grid_loader
+from movebench.datasets.rasters import make_grid_loader
 from movebench.features.points import restore_sampler_state
 from movebench.geometry import LOCAL_GEOMETRY, centered_grid_coordinates_m
 

@@ -220,13 +220,13 @@ def build_deepssf_wds_cache(
     out_dir.mkdir(parents=True, exist_ok=True)
     shards_dir.mkdir(parents=True, exist_ok=True)
 
-    chips = dataset.chips
-    plan = chips.plan
-    split = chips.split
-    output_hw = chips.output_hw
-    pixel_size_m = chips.pixel_size_m
+    rasters = dataset.rasters
+    plan = rasters.plan
+    split = rasters.split
+    output_hw = rasters.output_hw
+    pixel_size_m = rasters.pixel_size_m
     n = len(dataset)
-    point_ids = chips.step_starts_df["point_id_start"].to_numpy(
+    point_ids = rasters.step_starts_df["point_id_start"].to_numpy(
         dtype="int64", copy=False
     )
     band_ids = plan.band_ids_in_order()
@@ -357,7 +357,7 @@ def build_deepssf_wds_cache(
     if progress:
         total = int(n - int(start_idx))
         prefix = "resume_" if int(start_idx) > 0 else ""
-        study_id = chips.study_dir.name
+        study_id = rasters.study_dir.name
         it = tqdm(
             loader,
             total=total,

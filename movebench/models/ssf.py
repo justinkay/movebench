@@ -12,12 +12,12 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader
 
 import movebench.ssf_grid as ssf_grid
-from movebench.datasets.chips import grid_dataset
+from movebench.datasets.rasters import grid_dataset
 from movebench.datasets.points import training_sampler
-from movebench.datasets.ssf import (
-    candidate_dataset,
-    candidate_eval_loader,
-    candidate_loader,
+from movebench.datasets.step_candidates import (
+    step_candidate_dataset,
+    step_candidate_eval_loader,
+    step_candidate_loader,
 )
 from movebench.training import Runtime, TrainerConfig, fit_or_restore
 
@@ -295,7 +295,7 @@ class ISSFMethod:
 
     def _dataset(self, data):
         if data.split_key not in self.datasets_:
-            self.datasets_[data.split_key] = candidate_dataset(
+            self.datasets_[data.split_key] = step_candidate_dataset(
                 data, include_time=bool(self.model_config.get("include_time", False))
             )
         return self.datasets_[data.split_key]
@@ -311,15 +311,15 @@ class ISSFMethod:
         eval_max_items = self.hparams.get("max_eval_items")
         train_dataset = self._dataset(train)
         eval_dataset = self._dataset(validation)
-        train_loader = candidate_loader(
+        train_loader = step_candidate_loader(
             train_dataset, batch_size=batch_size, shuffle=True,
             num_workers=num_workers, device=self.device_,
         )
-        eval_train_loader = candidate_eval_loader(
+        eval_train_loader = step_candidate_eval_loader(
             train_dataset, batch_size=batch_size, seed=self.seed,
             max_items=eval_max_items, num_workers=num_workers, device=self.device_,
         )
-        eval_loader = candidate_eval_loader(
+        eval_loader = step_candidate_eval_loader(
             eval_dataset, batch_size=batch_size, seed=self.seed + 1,
             max_items=eval_max_items, num_workers=num_workers, device=self.device_,
         )

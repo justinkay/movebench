@@ -8,7 +8,7 @@ from unittest.mock import patch
 import yaml
 
 from movebench import extract, paths, release
-from movebench.datasets import chips, deepssf, moveformer, ssf
+from movebench.datasets import deepssf, moveformer, rasters, step_candidates
 from movebench.features.config import SamplerConfig
 from movebench.layers import REGISTRY
 from movebench.study import (
@@ -190,8 +190,8 @@ class ReleaseTest(unittest.TestCase):
         self._install_study(self.first, "sea")
         study = Study("sea", release="1.0.0", data_root=self.data_root)
         cases = (
-            ("chip_dataset", chips, "ChipDataset"),
-            ("issf_dataset", ssf, "iSSFDataset"),
+            ("raster_dataset", rasters, "RasterDataset"),
+            ("step_candidate_dataset", step_candidates, "StepCandidateDataset"),
             ("moveformer_dataset", moveformer, "MoveFormerPointStoreDataset"),
         )
         for method, module, constructor_name in cases:
@@ -205,7 +205,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(arguments["plan"].layers_in_order, ["hii"])
                 self.assertEqual(arguments["sampler_config"], SamplerConfig("empirical", 7, 3))
         with (
-            patch.object(chips, "ChipDataset") as chip_type,
+            patch.object(rasters, "RasterDataset") as chip_type,
             patch.object(deepssf, "DeepSSFDataset") as dataset_type,
         ):
             self.assertIs(study.deepssf_dataset(timescale="12h"), dataset_type.return_value)
@@ -223,9 +223,9 @@ class ReleaseTest(unittest.TestCase):
         }))
         sampler = SamplerConfig("empirical", 17, 99)
         for version in (None, "1.0.0"):
-            with self.subTest(release=version), patch.object(ssf, "iSSFDataset") as ctor:
+            with self.subTest(release=version), patch.object(step_candidates, "StepCandidateDataset") as ctor:
                 study = Study("land", release=version, data_root=self.data_root)
-                study.issf_dataset(
+                study.step_candidate_dataset(
                     timescale="12h", layers_config=custom, sampler_config=sampler
                 )
                 self.assertEqual(ctor.call_args.kwargs["plan"].step_spec.step_time_s, 86400)
@@ -236,13 +236,13 @@ class ReleaseTest(unittest.TestCase):
         study = Study("land", release=None, data_root=self.data_root)
         self.assertEqual(study.layer_plan().step_spec.step_time_s, 3600)
         self.assertNotIn("alphaearth_embeddings", study.layer_plan().layers_in_order)
-        with patch.object(ssf, "iSSFDataset") as ctor:
-            study.issf_dataset()
+        with patch.object(step_candidates, "StepCandidateDataset") as ctor:
+            study.step_candidate_dataset()
             self.assertEqual(
                 ctor.call_args.kwargs["sampler_config"], SamplerConfig("parametric", 100, 0)
             )
-        with patch.object(chips, "ChipDataset") as ctor:
-            study.chip_dataset(normalize=False)
+        with patch.object(rasters, "RasterDataset") as ctor:
+            study.raster_dataset(normalize=False)
             self.assertIsNone(ctor.call_args.kwargs["sampler_config"])
 
     def test_unversioned_datasets_select_interval_and_marine_settings(self):
@@ -252,9 +252,9 @@ class ReleaseTest(unittest.TestCase):
             for interval, seconds in (("12h", 43200), ("1d", 86400), ("7d", 604800)):
                 with (
                     self.subTest(study=name, interval=interval),
-                    patch.object(ssf, "iSSFDataset") as ctor,
+                    patch.object(step_candidates, "StepCandidateDataset") as ctor,
                 ):
-                    study.issf_dataset(timescale=interval)
+                    study.step_candidate_dataset(timescale=interval)
                     plan = ctor.call_args.kwargs["plan"]
                     self.assertEqual(plan.step_spec.step_time_s, seconds)
                     self.assertIn("alphaearth_embeddings", plan.layers_in_order)

@@ -31,7 +31,7 @@ from movebench.bench import artifacts, config, planning, report, results, summar
 from movebench.cli.main import main
 from movebench.cli.slurm import bench as slurm_bench
 from movebench.datasets.deepssf_gpu import ALPHAEARTH_LAYER, AlphaEarthCatalog
-from movebench.datasets.ssf import iSSFDataset
+from movebench.datasets.step_candidates import StepCandidateDataset
 from movebench.features.config import SamplerConfig
 from movebench.features.manifest import PointFeatureManifest, read_manifest, write_manifest
 from movebench.features.points import (
@@ -367,28 +367,28 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
     def test_dataset_selection_preserves_defaults_and_explicit_empty_channels(self):
         self.assertEqual(download_release(**self.options, kind="points", timescales="1h"), 0)
         study = Study("land", release="1.0.0", data_root=self.destination)
-        self.assertEqual(study.issf_dataset().plan.band_ids_in_order(), self.plans["1h"].band_ids_in_order())
+        self.assertEqual(study.step_candidate_dataset().plan.band_ids_in_order(), self.plans["1h"].band_ids_in_order())
         self.assertEqual(study.moveformer_dataset(min_len=1).plan.band_ids_in_order(),
                          self.plans["1h"].band_ids_in_order())
         for selection in ({"subset_env_layers": ["ndvi", "dem", "ndvi"]},
                           {"subset_env_layers": ["lite"]},
                           {"subset_band_ids": ["landsat_ndvi.NDVI", "dem.elevation"]}):
-            dataset = study.issf_dataset(**selection)
+            dataset = study.step_candidate_dataset(**selection)
             self.assertEqual(dataset.plan.band_ids_in_order(), ["dem.elevation", "landsat_ndvi.NDVI"])
             torch.testing.assert_close(dataset.load_batch([0])["env"], torch.full((1, 2, 2), 3.))
         for selection in ({"subset_env_layers": []}, {"subset_band_ids": []}):
-            dataset = study.issf_dataset(**selection)
+            dataset = study.step_candidate_dataset(**selection)
             self.assertEqual(dataset.plan.num_channels(), 0)
             self.assertEqual(dataset.load_batch([0])["env"].shape, (1, 0, 2))
         self.assertEqual(study.moveformer_dataset(min_len=1, subset_band_ids=[]).plan.num_channels(), 0)
         with self.assertRaisesRegex(ValueError, "at most one"):
-            study.issf_dataset(subset_env_layers=[], subset_band_ids=[])
+            study.step_candidate_dataset(subset_env_layers=[], subset_band_ids=[])
         options = dict(study_dir=study.study_dir, trajectories_path=study.trajectories_path,
                        plan=self.plans["1h"], sampler_config=self.sampler, split="train")
-        direct = iSSFDataset(**options, subset_env_layers=["dem", "landsat_ndvi"])
+        direct = StepCandidateDataset(**options, subset_env_layers=["dem", "landsat_ndvi"])
         self.assertEqual(direct.plan.band_ids_in_order(), ["dem.elevation", "landsat_ndvi.NDVI"])
         with self.assertRaisesRegex(ValueError, "canonical layer names"):
-            iSSFDataset(**options, subset_env_layers=["lite"])
+            StepCandidateDataset(**options, subset_env_layers=["lite"])
 
     def test_benchmark_normalization_checks_only_selected_bands(self):
         self.addCleanup(config.resolve_timescale.cache_clear)
@@ -507,7 +507,7 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
             study = Study("land", release="1.0.0", data_root=data)
             steps, _, _ = read_prepared_steps(study.study_dir, timescale="1h")
             assert steps["point_id_start"].tolist() == [1, 2, 3]
-            dataset = study.issf_dataset(split="test_temporal", subset_env_layers=["dem"])
+            dataset = study.step_candidate_dataset(split="test_temporal", subset_env_layers=["dem"])
             env, valid = dataset.reader.load_env_valid_rows(band_ids=["dem.elevation"], row_idxs=[0])
             torch.testing.assert_close(env, torch.full((1, 1, 2), 3.))
             assert valid.all()
@@ -543,7 +543,7 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
         for selected in ("dem", "ndvi"):
             self.assertEqual(download_release(**options, layers=selected), 0, self.output.getvalue())
             study = Study("land", release="1.0.0", data_root=self.destination)
-            dataset = study.issf_dataset(split="test_temporal", subset_env_layers=["dem"])
+            dataset = study.step_candidate_dataset(split="test_temporal", subset_env_layers=["dem"])
             env, valid = dataset.reader.load_env_valid_rows(band_ids=["dem.elevation"], row_idxs=[0])
             torch.testing.assert_close(env, torch.full((1, 1, 2), 3.))
             self.assertTrue(valid.all())
@@ -565,16 +565,16 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
 
     def test_saved_movement_statistics_match_existing_values_and_allow_override(self):
         options = {"split": "test_temporal", "subset_env_layers": ["dem"]}
-        original = Study("land", release="draft", data_root=self.source).issf_dataset(**options)
+        original = Study("land", release="draft", data_root=self.source).step_candidate_dataset(**options)
         expected = original.load_batch([0])["move"]
         self.assertEqual(download_release(**self.options, kind="points", timescales="1h",
                          splits="test_temporal", layers="dem"), 0, self.output.getvalue())
         study = Study("land", release="1.0.0", data_root=self.destination)
         with patch("movebench.features.normalization.movement_stats_from_reader", side_effect=AssertionError("Training arrays read")):
-            dataset = study.issf_dataset(**options)
+            dataset = study.step_candidate_dataset(**options)
             torch.testing.assert_close(dataset.load_batch([0])["move"], expected, rtol=0, atol=0)
             override = {**original._movement_stats, "sl_mean": 0.}
-            overridden = study.issf_dataset(**options, movement_stats=override)
+            overridden = study.step_candidate_dataset(**options, movement_stats=override)
             self.assertEqual(overridden.load_batch([0])["move"][0, 0, -1].item(), 100.)
         self.assertFalse(list((self.installed / "points/train").rglob("*.npy")))
 
@@ -637,7 +637,7 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
                 self.assertEqual(download_release(**self.options, kind=kind, timescales="1h",
                                  splits="test_temporal", layers=layer), 0, self.output.getvalue())
             study = Study("land", release="1.0.0", data_root=self.destination)
-            dataset = study.issf_dataset(split="test_temporal", subset_env_layers=["dem"])
+            dataset = study.step_candidate_dataset(split="test_temporal", subset_env_layers=["dem"])
             env, _ = dataset.reader.load_env_valid_rows(band_ids=["dem.elevation"], row_idxs=[0])
             torch.testing.assert_close(env, torch.full((1, 1, 2), 3.))
             raster = study.layer_io().load_layer(
@@ -646,7 +646,7 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
             np.testing.assert_array_equal(raster.array, np.ones_like(raster.array))
             layers_config = self.root / "hii-dem.yaml"
             layers_config.write_text("layers: [hii, dem]\nraster_params:\n  buffer:\n    step_time: 1h\n")
-            chips = study.chip_dataset(layers_config=layers_config, mode="steps",
+            chips = study.raster_dataset(layers_config=layers_config, mode="steps",
                                       split="test_temporal", output_hw=(5, 5), normalize=False)
             self.assertEqual(chips.registry.get("hii").year_bounds, [2015, 2020])
             self.assertIs(chips.registry, chips.io.registry)
@@ -931,7 +931,7 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
         layers = self.root / "dem-12h.yaml"
         layers.write_text("layers: [dem]\nraster_params:\n  buffer:\n    step_time: 12h\n")
         for target in ("fit_interval_step_support", "select_step_starts_with_support"):
-            self.enterContext(patch(f"movebench.datasets.chips.{target}", side_effect=AssertionError(target)))
+            self.enterContext(patch(f"movebench.datasets.rasters.{target}", side_effect=AssertionError(target)))
         options = {
             "studies": ["mini"], "timescales": ["12h"], "splits": ["train", "test_temporal"],
             "release": "1.0.0", "data_root": self.destination,
@@ -1059,7 +1059,7 @@ class ReleaseDownloadTest(ReleaseDownloadFixture):
         self.assertEqual(download_release(**{**options, "release": "1.1.0"}), 0, self.output.getvalue())
         for version, expected in (("1.0.0", 3.), ("1.1.0", 7.)):
             study = Study("land", release=version, data_root=self.destination)
-            dataset = study.issf_dataset(split="test_temporal", subset_env_layers=["dem"], normalize_movement=False)
+            dataset = study.step_candidate_dataset(split="test_temporal", subset_env_layers=["dem"], normalize_movement=False)
             values, _ = dataset.reader.load_env_valid_rows(band_ids=["dem.elevation"], row_idxs=[0])
             torch.testing.assert_close(values, torch.full((1, 1, 2), expected))
         self.assertEqual(download_release(**{**options, "release": "1.1.0", "kind": "rasters", "layers": "ndvi"}), 0)
@@ -1091,7 +1091,7 @@ class MarineReleaseDownloadTest(ReleaseDownloadFixture):
                 ):
                     study = Study("land", release=release,
                                   data_root=self.destination if release else directory)
-                    dataset = study.issf_dataset(
+                    dataset = study.step_candidate_dataset(
                         subset_env_layers=["lite"], layers_config=directory / "layers-1h.yaml",
                         sampler_config=self.sampler,
                     )
@@ -1122,7 +1122,7 @@ class MarineReleaseDownloadTest(ReleaseDownloadFixture):
                                                 sampler_hash=self.sampler_hash)
                         self.assertEqual(list(read_manifest(store / "manifest.json").bands),
                                          ["bathymetry.deptho", "chlorophyll_30d.chlor_a_mean"])
-                        dataset = Study("land", release="1.0.0", data_root=destination).issf_dataset(
+                        dataset = Study("land", release="1.0.0", data_root=destination).step_candidate_dataset(
                             split="test_temporal", subset_env_layers=["lite"]
                         )
                         self.assertEqual(dataset.plan.band_ids_in_order(),

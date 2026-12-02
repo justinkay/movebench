@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 
-from movebench.datasets.chips import ChipDataset
+from movebench.datasets.rasters import RasterDataset
 from movebench.layers.config import load_layers_config
 from movebench.layers.registry import REGISTRY
 from movebench.layers.selection import select_band_ids, selection_tokens, subset_plan
@@ -24,7 +24,7 @@ class LayerPlanSubsetTest(unittest.TestCase):
 
     @staticmethod
     def _reference_layer(plan):
-        dataset = ChipDataset.__new__(ChipDataset)
+        dataset = RasterDataset.__new__(RasterDataset)
         dataset.plan = plan
         dataset.registry = REGISTRY
         return dataset._select_reference_layer()

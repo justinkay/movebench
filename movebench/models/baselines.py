@@ -5,7 +5,7 @@ from __future__ import annotations
 import torch
 
 import movebench.ssf_grid as ssf_grid
-from movebench.datasets.chips import grid_dataset
+from movebench.datasets.rasters import grid_dataset
 from movebench.datasets.points import point_context, training_sampler
 from movebench.geometry import LOCAL_GEOMETRY
 

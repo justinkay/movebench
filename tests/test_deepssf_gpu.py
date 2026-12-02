@@ -14,8 +14,7 @@ import movebench.bench.config as bench_config
 import movebench.models.deepssf as deepssf_model
 import movebench.bench.artifacts as bench_artifacts
 import movebench.bench.planning as bench_planning
-import movebench.datasets.rasters as raster_data
-from movebench.datasets.chips import ChipDataset
+from movebench.datasets.rasters import RasterDataset
 from movebench.datasets.deepssf import DeepSSFDataset
 from movebench.datasets.deepssf_gpu import (
     ALPHAEARTH_LAYER,
@@ -96,6 +95,7 @@ class DeepSSFGPUConfigTest(unittest.TestCase):
     def test_gpu_planning_probes_point_stores_but_not_wds(self):
         experiment = {
             "name": "gpu",
+            "release": None,
             "studies": ["study"],
             "timescales": ["1h"],
             "covariate_sets": ["alphaearth_only"],
@@ -153,6 +153,7 @@ class DeepSSFGPUConfigTest(unittest.TestCase):
     def test_gpu_blocks_only_incompatible_deepssf_runs(self):
         experiment = {
             "name": "mixed",
+            "release": None,
             "studies": ["study"],
             "timescales": ["1h"],
             "covariate_sets": ["all"],
@@ -179,6 +180,7 @@ class DeepSSFGPUConfigTest(unittest.TestCase):
     def test_default_wds_run_payload_is_unchanged(self):
         experiment = {
             "name": "wds",
+            "release": None,
             "studies": ["study"],
             "timescales": ["1h"],
             "covariate_sets": ["alphaearth_only"],
@@ -284,21 +286,21 @@ class DeepSSFGPUExecutorTest(unittest.TestCase):
                     return_value=torch.device("cpu"),
                 ),
                 patch.object(
-                    raster_data,
+                    deepssf_model,
                     "build_deepssf_gpu_datasets",
                     return_value={
                         "train": FakeDataset(),
                         "test_temporal": FakeDataset(),
                     },
                 ),
-                patch.object(raster_data, "AlphaEarthGPUCache") as gpu_cache,
+                patch.object(deepssf_model, "AlphaEarthGPUCache") as gpu_cache,
                 patch.object(
-                    raster_data,
+                    deepssf_model,
                     "make_deepssf_gpu_loader",
                     return_value=loader,
                 ) as make_gpu_loader,
                 patch.object(
-                    raster_data,
+                    deepssf_model,
                     "make_deepssf_wds_loader",
                     side_effect=AssertionError("WDS loader"),
                 ),
@@ -323,6 +325,10 @@ class DeepSSFGPUExecutorTest(unittest.TestCase):
             self.assertFalse((Path(tmpdir) / "predictions").exists())
             gpu_cache.assert_called_once()
             self.assertEqual(make_gpu_loader.call_count, 4)
+            self.assertEqual(
+                [call.kwargs["shuffle"] for call in make_gpu_loader.call_args_list],
+                [True, False, False, False],
+            )
             self.assertEqual(result["schedule"]["steps_per_epoch"], 1)
             self.assertEqual(result["schedule"]["lr_scheduler_factor"], 0.1)
             self.assertEqual(
@@ -460,7 +466,7 @@ class DeepSSFGPUMetadataTest(unittest.TestCase):
             rtol=0.0,
         )
 
-    def test_step_selection_matches_chip_dataset(self):
+    def test_step_selection_matches_raster_dataset(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             trajectories_path = root / "trajectories.csv"
@@ -479,7 +485,7 @@ class DeepSSFGPUMetadataTest(unittest.TestCase):
                 (AlphaEarthGroup(0, "study", None, ()),)
             )
             selected_splits = ["train", "test_temporal"]
-            chips = ChipDataset(
+            rasters = RasterDataset(
                 study_dir=root,
                 trajectories_path=trajectories_path,
                 split="test_temporal",
@@ -489,7 +495,7 @@ class DeepSSFGPUMetadataTest(unittest.TestCase):
                 mode="steps",
                 selected_splits=selected_splits,
             )
-            cpu_dataset = DeepSSFDataset(chips)
+            cpu_dataset = DeepSSFDataset(rasters)
             gpu_dataset = build_deepssf_gpu_datasets(
                 study_id="study",
                 trajectories_path=trajectories_path,
@@ -500,16 +506,16 @@ class DeepSSFGPUMetadataTest(unittest.TestCase):
             )["test_temporal"]
             self.assertEqual(
                 gpu_dataset.point_ids.tolist(),
-                chips.step_starts_df["point_id_start"].tolist(),
+                rasters.step_starts_df["point_id_start"].tolist(),
             )
-            self.assertAlmostEqual(gpu_dataset.pixel_size_m, chips.pixel_size_m)
+            self.assertAlmostEqual(gpu_dataset.pixel_size_m, rasters.pixel_size_m)
             torch.testing.assert_close(gpu_dataset.scalars, cpu_dataset._time)
             torch.testing.assert_close(gpu_dataset.bearing[:, 0], cpu_dataset._bearing)
 
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA is required")
 class AlphaEarthGPUParityTest(unittest.TestCase):
-    def test_single_tile_matches_chip_dataset(self):
+    def test_single_tile_matches_raster_dataset(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             study_dir = Path(tmpdir)
             plan = REGISTRY.resolve(
@@ -576,7 +582,7 @@ class AlphaEarthGPUParityTest(unittest.TestCase):
                 }
             ).to_csv(trajectories_path, index=False)
             selected_splits = ["train", "test_temporal"]
-            chips = ChipDataset(
+            rasters = RasterDataset(
                 study_dir=study_dir,
                 trajectories_path=trajectories_path,
                 split="test_temporal",
@@ -586,7 +592,7 @@ class AlphaEarthGPUParityTest(unittest.TestCase):
                 mode="steps",
                 selected_splits=selected_splits,
             )
-            cpu_values, cpu_valid, *_ = chips[0]
+            cpu_values, cpu_valid, *_ = rasters[0]
             catalog = AlphaEarthCatalog.from_tile_directories(
                 [("study", tile_dir)]
             )
