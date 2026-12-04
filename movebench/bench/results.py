@@ -183,7 +183,7 @@ def _sort_results_df(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_results(
-    experiment_names: str | list[str] | tuple[str, ...],
+    experiment_names: str | list[str] | tuple[str, ...] | None = None,
     *,
     experiment_module_path: str | Path | None = None,
     latest_run_records: dict[str, dict[str, object]] | None = None,
@@ -195,12 +195,6 @@ def load_results(
         raise ValueError(
             "Pass either expanded_experiments or data_selection, not both."
         )
-    names = (
-        [str(experiment_names)]
-        if isinstance(experiment_names, str)
-        else [str(name) for name in experiment_names]
-    )
-    wanted = set(names)
     if expanded_experiments is None and experiment_module_path is not None:
         module_path = str(Path(experiment_module_path).resolve())
         experiment = bench_planning.load_experiment(module_path, data_selection=data_selection)
@@ -218,6 +212,18 @@ def load_results(
             for entry in expanded_experiments
             if Path(str(entry["module_path"])).resolve() == module_path
         ]
+    if experiment_names is None:
+        if experiment_module_path is None:
+            raise ValueError("Pass experiment_names or experiment_module_path.")
+        experiment_names = [
+            str(entry["experiment"]["name"]) for entry in expanded_experiments
+        ]
+    names = (
+        [str(experiment_names)]
+        if isinstance(experiment_names, str)
+        else [str(name) for name in experiment_names]
+    )
+    wanted = set(names)
     if expanded_experiments is None:
         expanded_experiments = bench_planning.expanded_checked_in_experiments(
             experiments_override=names, data_selection=data_selection
