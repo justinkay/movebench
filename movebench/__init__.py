@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from importlib.metadata import version as _package_version
+
+__version__ = _package_version("movebench")
+
 __all__ = ["Study"]
 
 
