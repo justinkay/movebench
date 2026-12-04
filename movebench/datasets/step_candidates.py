@@ -160,10 +160,10 @@ class StepCandidateDataset(Dataset):
 
     def _time_tensor(self, timestamp_ns: torch.Tensor) -> torch.Tensor:
         ts = pd.to_datetime(timestamp_ns.detach().cpu().numpy(), unit="ns", utc=True)
-        doy = torch.from_numpy(ts.dayofyear.to_numpy()).to(dtype=torch.float32)
-        hour = torch.from_numpy(ts.hour.to_numpy()).to(dtype=torch.float32)
-        minute = torch.from_numpy(ts.minute.to_numpy()).to(dtype=torch.float32)
-        second = torch.from_numpy(ts.second.to_numpy()).to(dtype=torch.float32)
+        doy = torch.from_numpy(ts.dayofyear.to_numpy(dtype="float32", copy=True))
+        hour = torch.from_numpy(ts.hour.to_numpy(dtype="float32", copy=True))
+        minute = torch.from_numpy(ts.minute.to_numpy(dtype="float32", copy=True))
+        second = torch.from_numpy(ts.second.to_numpy(dtype="float32", copy=True))
         hour_frac = hour + (minute / 60.0) + (second / 3600.0)
         two_pi = float(2.0 * math.pi)
         return torch.stack(

@@ -2,6 +2,6 @@
 #
 # Values are intentionally user-specific. Point these at your local copies of
 # the datasets (directories or files).
-data_root: data/rasters
-hii: data/rasters/releases/1.0.0/shared/hii
-bioclim: data/rasters/releases/1.0.0/shared/bioclim
+data_root: data/
+hii: data/releases/1.0.0/shared/hii
+bioclim: data/releases/1.0.0/shared/bioclim

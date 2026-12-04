@@ -33,16 +33,22 @@ from movebench.trajectories import (
 
 def prepare_step_fields(rows: pd.DataFrame) -> dict[str, torch.Tensor | list[str]]:
     """Convert the step DataFrame into tensors and metadata for PyTorch datasets."""
-    start = rows[["start_lon", "start_lat"]].to_numpy(dtype=np.float64)
-    end = rows[["end_lon", "end_lat"]].to_numpy(dtype=np.float64)
+    start = rows[["start_lon", "start_lat"]].to_numpy(dtype=np.float64, copy=True)
+    end = rows[["end_lon", "end_lat"]].to_numpy(dtype=np.float64, copy=True)
     x_m, y_m = local_xy_m_from_lonlat(start[:, 0], start[:, 1], end[:, 0], end[:, 1])
     fields = {
-        "point_id_start": torch.as_tensor(rows["point_id_start"].to_numpy(dtype=np.int64)),
-        "point_id_end": torch.as_tensor(rows["point_id_end"].to_numpy(dtype=np.int64)),
+        "point_id_start": torch.as_tensor(
+            rows["point_id_start"].to_numpy(dtype=np.int64, copy=True)
+        ),
+        "point_id_end": torch.as_tensor(
+            rows["point_id_end"].to_numpy(dtype=np.int64, copy=True)
+        ),
         "start_lonlat": torch.from_numpy(start),
         "end_lonlat": torch.from_numpy(end),
         "truth_xy_m": torch.from_numpy(np.stack([x_m, y_m], axis=-1)),
-        "start_bearing_rad": torch.as_tensor(rows["start_bearing"].to_numpy(dtype=np.float64)),
+        "start_bearing_rad": torch.as_tensor(
+            rows["start_bearing"].to_numpy(dtype=np.float64, copy=True)
+        ),
         "individual_id": rows[INDIVIDUAL_COL].astype(str).tolist(),
     }
     for field, column in (
