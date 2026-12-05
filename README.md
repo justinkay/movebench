@@ -1,523 +1,401 @@
 # MoveBench
 
+Follow this guide in the [getting-started notebook](https://github.com/justinkay/movebench/blob/main/notebooks/getting_started.ipynb).
+
+On this page:
+
+1. [Installation](#installation)
+2. [Downloading data](#downloading-data)
+3. [Using MoveBench (Python)](#using-movebench-python)
+4. [Using MoveBench (CLI)](#using-movebench-cli)
+5. [Advanced options](#advanced-options)
+
 ## Installation
 
-1. Install the geospatial dependencies with conda-forge.
+Install MoveBench via `pip`:
 
 ```bash
-conda create -n movebench -c conda-forge python=3.11 gdal rasterio pyproj
-conda activate movebench
+pip install movebench
 ```
 
-2. Then, install the `movebench` Python package with pip from the repo root:
+If you have already installed it, please check that you have the latest version:
 
 ```bash
+python -c "import movebench; print(movebench.__version__)"
+# To update the installed package:
+pip install -U movebench
+```
+
+If you plan to edit or contribute to MoveBench, you should install from source:
+
+```bash
+git clone git@github.com:justinkay/movebench.git
+cd movebench
 pip install -e .
 ```
 
-Use `pip install .` instead for a regular installation. Reading a downloaded
-release uses the settings stored with its data; it does not require this checkout.
-The experiment files and optional configuration examples below are in the repository.
+## Downloading data
 
-## Quickstart
+MoveBench contains trajectory data from 147 different movement studies. Trajectories are also preprocessed into _steps_ at four time horizons: 1 hour, 12 hours, 1 day, and 7 days. A step is a pair of observations of an individual animal separated by approximately this temporal duration. The task in MoveBench is to predict the end location of each step, given its starting location and environmental conditions.
 
-Release `1.0.0` is available and is the default for reading data and running
-benchmarks. The commands below name it explicitly so the examples remain reproducible.
+As an illustrative example, throughout this guide we will use the white stork data from [this study](https://link.springer.com/article/10.1186/s40462-022-00328-3), identified as `acacio_967b7813`. We will forecast their locations 12 hours ahead using two environmental covariates: vegetation greenness (NDVI) and elevation (DEM).
 
-This example uses white storks from [this study](https://link.springer.com/article/10.1186/s40462-022-00328-3),
-with 12-hour movement steps and two environmental layers: vegetation greenness
-(NDVI) and elevation (DEM).
+Use `movebench download` from the command line to download data. Three data types can be downloaded: `trajectories`, `points`, and `rasters`, described below.
 
-**1. Choose a data directory and download the prepared data:**
+Use the following options to select downloads. `--timescales` and `--splits` apply to point and raster downloads; trajectory downloads include all saved steps for the selected studies:
 
-```bash
-export MOVEBENCH_DATA_ROOT="$PWD/movebench-data"
+| Option | Selects | Example |
+| --- | --- | --- |
+| `--studies` | Study IDs from the [study table](https://data.csail.mit.edu/movebench/data.html#studies) | `--studies acacio_967b7813` |
+| `--timescales` | Forecast horizons: `1h`, `12h`, `1d`, or `7d` | `--timescales 12h` |
+| `--splits` | Data subsets: `train`, `test_temporal`, or `test_individual` | `--splits train test_temporal` |
 
-movebench download points --release 1.0.0 \
-  --studies acacio_967b7813 --timescales 12h --layers ndvi dem
+Multiple values can be separated by spaces or commas. Omitting these selections downloads all available splits, studies, and timescales for the chosen data type. Most users will want to start with a subset.
 
-movebench download rasters --release 1.0.0 \
-  --studies acacio_967b7813 --timescales 12h --layers ndvi dem
-```
-
-Point data contain environmental values at observed and candidate locations for
-training. Rasters contain the surrounding environmental maps used when predicting
-over a grid. Both commands also download the study's observations, saved movement
-steps, and release settings. You do not need to extract point features yourself.
-
-**2. Save this as `quickstart_experiment.py`:**
-
-```python
-EXPERIMENT = {
-    "name": "quickstart",
-    "release": "1.0.0",
-    "studies": ["acacio_967b7813"],
-    "timescales": ["12h"],
-    "covariate_sets": ["lite"],
-    "methods": ["baseline_nomove", "issf_linear"],
-}
-```
-
-The `lite` setting selects NDVI and DEM for this study. This experiment compares a
-model that predicts no movement with a linear integrated step-selection model
-(iSSF), which scores possible next locations.
-
-**3. Train and evaluate:**
+By default, data are stored in `data/`. You can also provide an alternate destination with `--data-root path/to/data/` or by setting the `MOVEBENCH_DATA_ROOT` environment variable.
 
 ```bash
-movebench bench run quickstart_experiment.py
+export MOVEBENCH_DATA_ROOT="$PWD/data"
 ```
 
-To also use deepSSF, first pack the downloaded rasters into the training files it
-reads. Run this from the repository, then add `"deepssf"` to the experiment's
-`methods` list:
+### Trajectory and step download
+
+To download the stork trajectories and saved forecast steps:
 
 ```bash
-movebench pack --release 1.0.0 --studies acacio_967b7813 \
-  --timescales 12h --layers-config configs/layers/lite_12h_12h.yaml
+movebench download trajectories --studies acacio_967b7813
 ```
 
-For MoveFormer, install its additional dependencies from the repository and add
-`"moveformer_perstudy"` to `methods`:
+Within your data directory, trajectories are organized as follows:
+
+```text
+releases/1.0.0/studies/
+    {study_name}/
+        trajectories.csv      # raw trajectories included in the benchmark
+        manifest.json         # step preparation metadata
+        steps-1h.csv          # official 1 hour forecast pairs
+        steps-12h.csv         # official 12 hour forecast pairs
+        steps-1d.csv          # official 1 day forecast pairs
+        steps-7d.csv          # official 7 day forecast pairs
+```
+
+Note that some studies do not have valid steps at every horizon.
+
+`trajectories.csv` and each step file contain three subsets: `train`, `test_temporal`, and `test_individual`. The test sets are the official versioned test sets at each time horizon. Forecast-horizon-specific training sets are provided for convenience, since many movement methods train on steps as well; however, algorithms are free to use whichever training data they like, including the unthinned data in `trajectories.csv`.
+
+### Covariate download
+
+MoveBench provides up to 160 prepared covariates for each GPS observation, at each of the four officially supported timescales (1h, 12h, 1d, 7d). Covariates can be downloaded in two forms: _rasters_ and _point stores_.
+
+Rasters are dense spatial grids of covariate values nearby an animal's observation. The spatial extent of each raster is scaled to match the training movement statistics of each study at the chosen forecast horizon; at any point, they cover the nearby region the animal is likely to move within during the forecast horizon.
+
+Point stores are sets of covariate vectors at subsampled points within a raster's spatial extent. These points can be used as _candidate_ movement locations by [step selection](https://besjournals.onlinelibrary.wiley.com/doi/10.1111/2041-210X.12528) style methods. They are sampled from parametric step-length and turn-angle distributions fit to each study's training movements at a given forecast horizon. The provided point stores include covariates for observed locations as well as 100 additional candidate locations per observation.
+
+For the stork example, download NDVI and DEM point stores and rasters for the 12-hour horizon:
 
 ```bash
-pip install -e '.[moveformer]'
+movebench download points --studies acacio_967b7813 --timescales 12h --layers ndvi dem
 ```
 
-DeepSSF and MoveFormer training is much faster with a GPU.
+```bash
+movebench download rasters --studies acacio_967b7813 --timescales 12h --layers ndvi dem
+```
 
-### Reading the same data in Python
+Point and raster downloads also include the required trajectory files and release settings. Repeating a download skips unchanged files.
 
-With `MOVEBENCH_DATA_ROOT` still set, load the downloaded point data like this:
+Covariate data are stored alongside each study's trajectories in directories named `points` and `rasters`. Candidate selection metadata (_e.g._, fitted parametric distribution parameters) is also downloaded alongside `points`. See the [covariate catalog](https://data.csail.mit.edu/movebench/data.html#covariates) for available covariates, their IDs, and their storage requirements.
+
+### Other selections
+
+Use `mini` to select the 10 studies in MoveBench-Mini, or `all` to select every study:
+
+```bash
+movebench download trajectories --studies mini
+movebench download trajectories --studies all
+```
+
+The same study selections work with point and raster downloads.
+
+Alternatively, download all v1.0.0 trajectories as a [zip file](https://data.csail.mit.edu/movebench/1.0.0/trajectories.zip) (2.6 GB). Extract it into `releases/1.0.0/` within your data directory.
+
+## Using MoveBench (Python)
+
+### Data loading
+
+We provide PyTorch data loaders for steps, point stores, and rasters. Create a `Study` for the stork data and reuse these settings throughout the examples:
 
 ```python
 from movebench import Study
 
-study = Study("acacio_967b7813", release="1.0.0")
-dataset = study.step_candidate_dataset(
-    timescale="12h", split="train", subset_env_layers=["landsat_ndvi", "dem"],
-)
-batch = dataset.load_batch([0])
+STUDY_ID = 'acacio_967b7813'
+TIMESCALE = '12h'
+LAYERS = ['ndvi', 'dem']
+split = 'train'
+
+study = Study(STUDY_ID, release='1.0.0')
+study
 ```
 
-You can pass `data_root="/path/to/data"` to `Study` instead of setting the
-environment variable. Files for this release are stored under
-`<data_root>/releases/1.0.0/`.
+The loaders below use the training split. In the shape comments, `B` is batch size, `C` is the number of environmental channels, `P` is the number of candidate locations, and `H` and `W` are raster height and width.
 
-## Selecting downloads
-
-Choose the kind of data you need:
-
-- `download trajectories`: observations and the saved movement steps used by the release.
-- `download points`: prepared environmental values at observed and candidate locations.
-- `download rasters`: environmental maps, including source layers needed to calculate derived layers such as slope.
-
-The saved movement steps keep the training and test examples fixed for a release,
-even when the code used to prepare future releases changes.
-
-For example, download only observations and saved steps for MoveBench-Mini:
-
-```bash
-movebench download trajectories --release 1.0.0 --studies mini
-```
-
-For points and rasters, you can also select prediction intervals, training or test
-groups, and environmental layers:
-
-```bash
-movebench download points --release 1.0.0 --studies mini \
-  --timescales 12h 1d --splits test_temporal --layers ndvi dem
-```
-
-Use `--studies all`, a named set such as `mini`, or space-separated study IDs.
-The [archive listing](https://data.csail.mit.edu/movebench/index.html) shows study
-names and the sizes of the original raster ZIPs.
-Intervals in v1 are `1h`, `12h`, `1d`, and `7d`; a study may not support all of them.
-The groups are `train`, `test_temporal`, and `test_individual`. Layer names come
-from the release settings; `ndvi` is also accepted for `landsat_ndvi`.
-Omitting a selection downloads all available items in that category. The
-`trajectories` command accepts study selection only and includes all saved steps.
-
-Point and raster downloads include the observations, saved steps, settings, and
-training statistics needed to use the selection. A test-only point download does
-not need training arrays. Repeating a command skips unchanged files; selecting
-another layer adds it to the same installed release.
-
-All commands accept `--data-root /path/to/data` instead of the environment
-variable, and `--n-workers 4` to use four download workers. Downloading all raster
-layers for all studies takes several terabytes; start with a selection if you do
-not need the whole dataset.
-
-## Starting from Movebank CSVs
-
-You can also start from the full MoveBench CSV bundle [here](https://drive.google.com/file/d/1kh-6EcgCx_ds_RBK9tJfKw5cbTaD6m8Y/view?usp=sharing) or from your own Movebank-formatted CSVs.
-
-Ingestion writes unversioned studies under `<data_root>/studies/`. The following
-preparation commands are for your own data or changes you make in a source checkout.
-Published releases already contain their prepared movement steps and point data.
-
-**Ingest one CSV:**
-
-```bash
-movebench ingest /path/to/study.csv --study-id my_study
-```
-
-**Ingest a directory of CSVs:**
-
-```bash
-movebench ingest /path/to/movebench_csvs
-```
-
-## Downloading with GEE
-
-To download rasters for your own data through Google Earth Engine, install the
-optional dependencies and authenticate with your Google Earth Engine account:
-
-```bash
-pip install -e '.[gee]'
-```
-
-```bash
-earthengine authenticate --auth_mode=notebook
-```
-
-`movebench download gee` and `movebench extract` use unversioned studies by default.
-Pass `--release 1.1-dev` to edit an existing draft instead. Its `release.yaml` must
-have `status: draft`; these commands reject final releases.
-
-To define a custom layer set, start from one of the YAMLs in `configs/layers/`, copy it, and edit the `raster_params`, `layers`, and `chip_groups` sections. `configs/layers/all.yaml` is a good general starting point, and `configs/layers/lite_12h_12h.yaml` is a minimal example. Then pass the new file to `movebench download gee`:
-
-```bash
-movebench download gee \
-  --studies my_study \
-  --layers-config configs/layers/my_layers.yaml
-```
-
-## Running experiments
-
-**Extract point features:** Run `movebench extract` with the layer config(s) you want to use for modeling, and a sampler config:
-
-```bash
-movebench extract \
-  --layers-config configs/layers/my_layers.yaml \
-  --sampler-config configs/samplers/issf_defaults.yaml \
-  --studies my_study
-```
-
-You can repeat `--layers-config` to prepare multiple layer sets.
-
-**Prepare deepSSF data (Optional):** The default `wds` backend uses packed
-WebDataset shards:
-
-```bash
-movebench pack --unversioned --studies my_study --timescales 12h --layers-config configs/layers/my_layers.yaml
-```
-
-For a published release, download the desired rasters first. Omit
-`--layers-config` to pack all layers using that release's saved settings:
-
-```bash
-movebench pack --release 1.0.0 --studies mini --timescales 1h 12h 1d 7d
-```
-
-**Run experiments:** Experiment definitions live in [experiments](experiments/).
-The full benchmark needs data for all its selected intervals and layers; the
-quickstart downloads only a subset. Once those data are available, run it on the
-`mini` set with:
-
-```bash
-movebench bench run experiments/main_results.py --release 1.0.0 --studies mini
-```
-
-Set `release` and optionally `data_root` in the experiment file, or override them
-with `--release` and `--data-root`. Use `--unversioned` for studies you ingested
-outside a release. Use the same selection when running reports or figures so they
-read the matching data and results.
-
-Other provided experiment definitions include `experiments/baselines.py` and `experiments/covariate_comparison.py`.
-
-Shared MoveFormer uses one model trained on several studies. Train that model first, then use the second command to make predictions and calculate benchmark scores:
-
-```bash
-movebench bench run experiments/moveformer_full_trainonly.py --release 1.0.0 --studies mini
-movebench bench run experiments/main_results.py --release 1.0.0 --studies mini --methods moveformer_full_predictonly
-```
-
-Wait for training to finish before running prediction. The prediction command only loads an already trained model; it cannot start training for you. The shared MoveFormer results in `main_results.py` also need this training step.
-
-Use `--studies mini` to train on MoveBench-Mini, or `--studies all` to train on all available studies.
-
-If you want results for only some studies, use `trained_on_studies` in the prediction experiment to say which studies the saved model was trained on. For example, `studies="mini"` with `trained_on_studies="all"` generates results for MoveBench-Mini using the model trained on all studies. This is also useful when rerunning predictions for a few studies that failed.
-
-If you leave out `trained_on_studies`, MoveBench looks for a model trained on the studies selected for prediction. Keep this setting fixed when adding more prediction studies so MoveBench can use the same model and skip finished results. Each study you predict for must be in the model's training study list.
-
-To repeat work, add `--rerun` to the command you want to repeat:
-
-- On the prediction command, it replaces results for the studies you requested.
-- On the training command, it trains a new shared model and deletes the study results made with the old model. Run prediction again afterward. MoveBench will refuse to replace a model while a prediction job is using it.
-
-If training stopped after saving the model but before writing its summary, repeat the training command without `--rerun`. It will load the saved model and finish the summary, keeping existing predictions. If the saved model is missing, it must train again and clear the old predictions.
-
-**Inspect benchmark state (Optional):**
-
-```bash
-movebench bench plan experiments/main_results.py --release 1.0.0 --studies mini
-movebench bench summary --release 1.0.0 --studies mini
-movebench bench status --release 1.0.0 --studies mini
-movebench bench report --release 1.0.0
-```
-
-### Official baseline scores and figures
-
-Each release's `baseline_scores.csv` contains the saved `main_results` scores,
-animal counts, and study grouping metadata. Release downloads install it beside
-`release.yaml` under `<data_root>/releases/<release>/`.
-
-The main figure and appendix table use this published CSV by default. Select
-`--scores-source local` to use the benchmark runs in your checkout instead:
-
-```bash
-python -m visualizations.plot_energy_scores_by_distance_group \
-  --release 1.0.0 --scores-source release
-python -m visualizations.plot_energy_scores_by_distance_group \
-  --release 1.0.0 --scores-source local
-python -m visualizations.generate_final_two_row_latex_table \
-  --release 1.0.0 --scores-source release
-```
-
-With `--scores-source release`, the distance-group figure uses each study's saved
-species, taxonomic group, median maximum displacement (km), distance bin, and panel.
-It needs only `release.yaml` and `baseline_scores.csv`, so its scores and groups
-do not depend on which trajectories are installed locally.
-
-With `--scores-source local`, grouping is calculated from the selected data's
-trajectories, [study_citations.csv](visualizations/study_citations.csv), and
-[movebench_traits.csv](visualizations/movebench_traits.csv). Override those CSVs
-with `--citations-csv` and `--traits-csv`. Use `--scores-source local --unversioned`
-for unversioned data. Plot caches record the selected release, data directory,
-and score source; `--refresh-cache` refreshes results after additional local runs.
-
-Maintainers can export the table after finalizing the data and completing the
-official runs:
-
-```bash
-python export_baseline_scores.py --release 1.0.0 \
-  --data-root /path/to/data \
-  --output /path/to/publication/1.0.0/baseline_scores.csv
-```
-
-The exporter calculates grouping metadata once from the release trajectories and
-the checked-in citation and traits CSVs, and repeats it on each study's score rows.
-It rejects scored plot studies without grouping metadata. The exporter reads
-saved scores without rerunning models. It includes completed results only, so
-review benchmark coverage before publishing. Publish the CSV
-beside the release's `release.yaml` before distributing code that downloads it;
-the exporter refuses to overwrite an existing file.
-
-`n_individuals` is the number of distinct eligible animals per study and test
-split for the main figure, across its methods and timescales. It follows the
-figure's no-movement-baseline exclusions and repeats across the study/split's
-score rows. Deduplicate by `study_id` and `split_key` before summing counts. These
-counts describe the full published comparison, not arbitrary method/timescale
-subsets. Study counts are calculated from participating studies with positive
-animal counts.
-
-
-## Slurm
-
-`movebench ingest` and the download commands run locally. The heavier downstream steps have Slurm launchers that accept shared defaults via `--slurm-config`.
-
-You will need to create your own slurm config that matches your configuration. You can find examples in [configs/slurm/](configs/slurm/).
-
-```bash
-movebench slurm extract \
-  --layers-config configs/layers/all_ae_1h_1h.yaml \
-  --layers-config configs/layers/all_ae_12h_12h.yaml \
-  --layers-config configs/layers/all_ae_1d_1d.yaml \
-  --layers-config configs/layers/all_ae_7d_7d.yaml \
-  --sampler-config configs/samplers/issf_defaults.yaml \
-  --studies mini \
-  --slurm-config path/to/slurm.yaml
-
-movebench slurm pack \
-  --release 1.0.0 \
-  --studies mini \
-  --timescales 1h 12h 1d 7d \
-  --slurm-config path/to/slurm.yaml
-
-movebench slurm bench run \
-  experiments/main_results.py \
-  --release 1.0.0 \
-  --studies mini \
-  --max-cpu-jobs 32 \
-  --max-gpu-jobs 32 \
-  --slurm-config path/to/slurm.yaml
-```
-
-Shared MoveFormer also needs two separate commands on Slurm. Submit training first:
-
-```bash
-movebench slurm bench run experiments/moveformer_full_trainonly.py \
-  --release 1.0.0 \
-  --studies mini \
-  --slurm-config path/to/slurm.yaml
-```
-
-Wait for the training job to finish, then submit prediction:
-
-```bash
-movebench slurm bench run experiments/main_results.py --methods moveformer_full_predictonly \
-  --release 1.0.0 \
-  --studies mini \
-  --slurm-config path/to/slurm.yaml
-```
-
-Submitting both methods together will not make prediction wait for training. Once the model is ready, predictions for different studies can run in parallel.
-
-## Adding a benchmark method
-
-To add a method, write a Python class that can fit a model and make predictions, then list it in `METHODS` in [bench/config.py](movebench/bench/config.py). MoveBench will save its predictions, calculate Energy Scores, and include the results in reports.
-
-### Start with an example
-
-There are two small examples you can copy:
-
-- [origin_method.py](examples/origin_method.py) predicts that the animal stays where it is. It needs no training and shows the simplest prediction format.
-- [candidate_method.py](examples/candidate_method.py) trains a linear model to score possible next locations. It shows how to load training data, save and load a trained model, and predict over a grid of locations. Training is limited to two batches to keep the example short.
-
-If you have prepared the 12-hour point features, normalization statistics, and AlphaEarth rasters for Acácio, run both examples from the repository directory:
-
-```bash
-python -m movebench.cli.main bench run examples/methods_experiment.py \
-  --release 1.0.0 \
-  --studies acacio_967b7813
-```
-
-These examples live outside `experiments/`, so they are not included in the regular benchmark. The example experiment adds its methods when you load it. For your own method, put the class in `movebench/models/` and add its entry to `METHODS` in `bench/config.py`. That also makes the method available to separately launched Slurm jobs.
-
-### Write the fitting and prediction code
-
-Your class needs three methods:
+**Steps:** `study.step_loader()` returns forecast starts and observed endpoints.
 
 ```python
-class MyMethod:
-    def __init__(self, *, model_config, hparams, seed):
-        self.model_config = dict(model_config)
-        self.hparams = dict(hparams)
-        self.seed = int(seed)
+step_loader = study.step_loader(TIMESCALE, split=split)
 
-    def fit(self, train, validation, *, work_dir, restore_from=None):
-        # Build the model and train it, or load the saved model in restore_from.
-        # Keep it on this object, for example as self.model_.
-        return self
+# get the first batch
+batch = next(iter(step_loader))
 
-    def predict(self, data):
-        # Use the fitted model to predict for every point in data.
-        # Return a dictionary in one of the formats described below.
-        ...
+point_ids = batch['point_id_start']      # [B], unique IDs for each step
+x = batch['start_lonlat']                # [B, 2], longitude/latitude degrees
+bearing = batch['start_bearing_rad']     # [B], incoming direction in radians
+y = batch['truth_xy_m']                  # [B, 2], east/north meters
+print(point_ids.shape, x.shape, bearing.shape, y.shape)
 ```
 
-Use `__init__` to remember settings. Build the model and load its data in `fit`. MoveBench sets the Python, NumPy, and PyTorch random seeds before creating your object.
+**Point stores:** `study.step_candidate_loader()` adds environmental and movement features at candidate locations. Here we select NDVI and DEM for the stork study.
 
-For each run that needs work, MoveBench calls `fit` once, then calls `predict` for each test dataset that needs predictions. `fit` should return `self`. Even a method that needs no training has a `fit` method, as the origin example shows. If your method only trains a model for later use, set `evaluates=False` in its registration and omit `predict`.
+```python
+point_loader = study.step_candidate_loader(TIMESCALE, layers=LAYERS, split=split)
+batch = next(iter(point_loader))
 
-If you use PyTorch, keep the network on your method object, such as `self.model_`. PyTorch's `model.train()` switches the network into training mode; your method's `fit` still needs to perform the training itself.
+x = batch['env']                         # [B, C, P]
+valid = batch['valid']                   # Boolean [B, C, P]
+movement = batch['move']                 # [B, 3, P], step length, log step length, and turn angle to reach each candidate
+candidates = batch['candidate_xy_m']     # [B, P, 2], east/north meters
+y = batch['truth_xy_m']                  # [B, 2], observed endpoint
+print(x.shape, valid.shape, movement.shape, candidates.shape, y.shape)
+```
 
-### Load the data your method needs
+**Rasters:** `study.step_raster_loader()` returns environmental grids and observed endpoint targets for the same forecast steps.
 
-For a method trained on one study, `train`, `validation`, and `data` are [DataSplit](movebench/datasets/types.py) objects. A split is one part of a study's data, such as its training observations or its temporal test set. `validation` can be `None` if the method does not need it.
+```python
+raster_loader = study.step_raster_loader(TIMESCALE, layers=LAYERS, split=split)
+batch = next(iter(raster_loader))
 
-Each object tells you which split it describes (`split_key`), the study and environmental variables it uses (`metadata`), and where to find the prepared data (`inputs`). It does not load all the observations into memory. Use these helpers to read the data in the form your model needs:
+x = batch['env']                         # [B, C, H, W]
+valid = batch['valid']                   # Boolean [B, C, H, W]
+y = batch['target_hw']                   # [B, H, W], endpoint cell mask
+truth = batch['truth_xy_m']              # [B, 2], continuous east/north meters
+print(x.shape, valid.shape, y.shape, truth.shape)
+```
 
-| What you need | Helper |
+### Evaluation
+
+MoveBench exposes an evaluation API that accepts three types of predictions: a single point (`deterministic`), a weighted set of points (`discrete`), or a spatial grid (`grid`).
+
+Every prediction format uses one dictionary with `prediction_kind`, `geometry`, and `point_id_start`, plus these fields:
+
+| `prediction_kind` | Fields and shapes |
 | --- | --- |
-| Observation IDs in point-store order | `points.load_point_ids(data)` |
-| Movement steps from the training data | `points.training_steps(train)` |
-| Features at possible next locations, including the observed location | `step_candidates.step_candidate_dataset(data)` and `step_candidate_loader(...)` |
-| Environmental features on a grid around each observation | `rasters.grid_dataset(data, ...)` |
-| Prepared images for deepSSF | `models.deepssf.PreparedRasters(train, ...)` |
-| Sequences of observations for MoveFormer | `moveformer.sequence_dataset(data, ...)` and `sequence_loader(...)` |
+| `deterministic` | `dx_m` and `dy_m`: `[N]` each, east/north offsets in meters |
+| `discrete` | `coords_m`: `[N, P, 2]`, east/north offsets in meters; `probs`: `[N, P]`, probabilities summing to 1 per step |
+| `grid` | `scores`: `[N, H, W]`, unnormalized log weights; `pixel_size_m`: scalar from the loader's dataset. Use the dataset's `output_hw` for `H, W`; evaluation normalizes across cells. |
 
-The candidate example shows how to use these helpers together. During training, the candidate loader reads and normalizes environmental features, then calls `make_model_batch` to assemble the model's inputs. For each observation, the observed next location is the last candidate. During prediction, `build_ssf_grid_artifact` uses the same `make_model_batch` function for the grid cells. This keeps the environmental, movement, and optional time features consistent between training and prediction.
-
-If you call `make_model_batch` directly, pass environmental features that have already been normalized. For a batch with `N` observations, `C` environmental variables, and `P` possible locations, `env` and its validity mask have shape `[N, C, P]`; distances and angles have shape `[N, P]`. The function assembles the features without normalizing them again. See [step_candidates.py](movebench/datasets/step_candidates.py) for the `timestamp_ns` argument used when `include_time=True`.
-
-### Return predictions
-
-Return a dictionary containing CPU tensors. Include `point_id_start`, with one unique 64-bit integer ID for every requested observation, and copy `geometry` from `data.metadata["geometry"]`. MoveBench uses the IDs to match each prediction to the observed movement. Return all requested predictions; MoveBench decides afterward which observations can be scored.
-
-Choose one of these formats. Here, `N` is the number of observations, `P` is the number of possible locations, and `H` and `W` are the height and width of a grid:
-
-| Prediction | `prediction_kind` | Fields to return |
-| --- | --- | --- |
-| One displacement per observation | `deterministic` | `dx_m[N]` and `dy_m[N]`, in meters |
-| Probabilities for a list of locations | `discrete` | `coords_m[N, P, 2]` in meters and `probs[N, P]` |
-| A score for each grid cell | `grid` | `scores[N, H, W]` and the cell width in meters, `pixel_size_m` |
-| A probability for each grid cell | `grid` | `probs_hw[N, H, W]` and the cell coordinates, `x_coords_m[W]` and `y_coords_m[H]`, in meters |
-
-For the list of locations, probabilities must be nonnegative and have a positive sum for each observation. For a probability grid, each grid must sum to one. The origin and candidate examples return the first and third formats, respectively.
-
-### Tell MoveBench how to run your method
-
-Add an entry to `METHODS` in [bench/config.py](movebench/bench/config.py). [methods_experiment.py](examples/methods_experiment.py) shows entries for both examples. The main settings are:
-
-- `implementation`: the Python module and class to import, such as `movebench.models.my_method:MyMethod`.
-- `model` and `hparams`: the default model and training settings passed to your constructor.
-- `artifact_requirement`: the kind of prepared data your method needs. Use `points` for the point-based examples.
-- `requires_normalization_stats`: whether the prepared data must include training means and standard deviations.
-
-You can also set `gpus` to the number of GPUs a Slurm job should request. Your method must still choose its own PyTorch device. Reports will include a newly registered method without changes to the plotting code.
-
-### Save and load trained models
-
-A checkpoint is a file containing a trained model and its training results. When `restore_from` is `None`, `fit` should train a new model. Otherwise, it must load the model specified by `restore_from`. If loading fails, let the error stop the run. Starting training instead would produce a different model from the one MoveBench expects to reuse.
-
-Use `save_checkpoint` and `read_checkpoint` from [training.py](movebench/training.py), as the candidate example does. They save the model weights, training step counts, and training and validation scores. The `restore_from` dictionary contains the file path as `checkpoint_path`; its `training_run_key` and `training_signature` fields identify a shared training run and are `None` for an ordinary model. Keep the saved training results when loading a model rather than calculating them again.
-
-Once your method can load a saved model this way, add `fit_reuse="checkpoint"` to its registration. This lets MoveBench keep predictions already made with that model when retrying a run. Methods that can recreate exactly the same fitted state from unchanged data and settings can use `fit_reuse="rebuild"` instead. Without either setting, MoveBench removes old predictions before calling `fit` again. Rerun affected experiments when you change a method or its input data.
-
-To include training results in the run summary, set `self.training_summary_` in `fit`. The candidate example shows the fields for step counts and training and validation scores. MoveBench saves this information before prediction, so a later prediction failure does not erase the training record.
-
-You can write your own training loop, use another library, or use MoveBench's `fit_or_restore` helper. For the helper, supply an object that holds the model and defines how to perform one training step and evaluate it. `TrainerConfig` sets the training limit and when to evaluate; the helper saves the training history in `work_dir/history.json`. See `ISSFMethod` in [models/ssf.py](movebench/models/ssf.py) for a complete example.
-
-### Train one model on several studies
-
-A shared method receives a `SharedTrainingData` object as `train` and `None` as `validation`. Each item in `train.studies` contains one study's training data and its validation splits. Keep these together when building datasets. For example, a shared MoveFormer method can create sequences like this:
+As an illustrative example, we will generate random predictions for the stork study's temporal test split. Keep the `study`, `TIMESCALE`, and `LAYERS` settings from above, run this shared setup, and then choose any of the three snippets below:
 
 ```python
-from movebench.bench.moveformer_taxa import moveformer_taxon_for_study
-from movebench.datasets.moveformer import sequence_dataset
+from collections import defaultdict
+import torch
+from movebench.geometry import LOCAL_GEOMETRY
 
-for study in train.studies:
-    taxon, _ = moveformer_taxon_for_study(study.train.metadata["study_id"])
-    train_sequences = sequence_dataset(
-        study.train, max_len=16, min_len=1, candidate_subset_size=16,
-        taxon_embedding=taxon, lazy_rows=True,
-    )
-    validation_sequences = [
-        sequence_dataset(
-            split, max_len=16, min_len=1,
-            context_splits=["train", split.split_key],
-            taxon_embedding=taxon, lazy_rows=True,
-        )
-        for split in study.validation
-    ]
+split = 'test_temporal'
 ```
 
-Here, `moveformer_taxon_for_study` supplies the study's species information. `context_splits` lets each validation sequence include earlier observations from the training split, and `lazy_rows=True` reads features as they are needed. Some studies have no validation data, or too few observations to form a usable sequence; your method needs to account for that while keeping their training data.
+Each snippet collects predictions over the complete split and uses `point_id_start` to associate them with the correct ground-truth observations. `N` is the total number of predictions after concatenating batches.
 
-When predicting for a split, include its earlier observations as well. With `min_len=1`, prediction sequences can include a single observation even when there is no preceding observation for calculating a training loss:
+**Deterministic (point) predictions:** pick a random location relative to each forecast start. Predict that point.
 
 ```python
-prediction_sequences = sequence_dataset(
-    data, max_len=16, min_len=1,
-    context_splits=["train", data.split_key],
-    taxon_embedding=taxon, lazy_rows=False,
+loader = study.step_loader(TIMESCALE, split=split, shuffle=False)
+
+# one 'chunk' of predictions per batch, to be concatenated later
+chunks = defaultdict(list)
+
+with torch.no_grad():
+    for batch in loader:
+        B = len(batch['point_id_start'])
+        xy_m = 100 * torch.randn(B, 2)   # [B, 2], east/north offsets in meters
+
+        # append point IDs and predicted locations to chunks
+        chunks['point_id_start'].append(batch['point_id_start'])
+        chunks['dx_m'].append(xy_m[:, 0])  # [B]
+        chunks['dy_m'].append(xy_m[:, 1])  # [B]
+
+# concatenate all predictions into long tensors
+predictions = {key: torch.cat(values, dim=0) for key, values in chunks.items()}
+predictions.update(prediction_kind='deterministic', geometry=LOCAL_GEOMETRY)
+
+# call the evaluate API
+per_step, metrics = study.evaluate(predictions, timescale=TIMESCALE, split=split)
+print(metrics)
+```
+
+**Discrete predictions:** assign random probabilities to the stored candidate locations. Exclude the observed endpoint from the forecast candidates with `include_observed_endpoint=False`.
+
+```python
+# note we only include sampled candidate points, NOT the observed endpoint itself, which a deployed model would not have access to
+loader = study.step_candidate_loader(
+    TIMESCALE, layers=LAYERS, split=split, shuffle=False,
+    include_observed_endpoint=False,
 )
+chunks = defaultdict(list)
+
+with torch.no_grad():
+    for batch in loader:
+        xy_m = batch['candidate_xy_m']   # [B, P, 2], stored candidate locations
+        B, P, _ = xy_m.shape
+        probs = torch.randn(B, P).softmax(dim=-1)  # [B, P], sums to 1 per step
+
+        chunks['point_id_start'].append(batch['point_id_start'])
+        chunks['coords_m'].append(xy_m)
+        chunks['probs'].append(probs)
+
+predictions = {key: torch.cat(values, dim=0) for key, values in chunks.items()}
+predictions.update(prediction_kind='discrete', geometry=LOCAL_GEOMETRY)
+
+per_step, metrics = study.evaluate(predictions, timescale=TIMESCALE, split=split)
+print(metrics)
 ```
 
-The shared input also records the full requested study list and any studies with no usable training steps. These records let MoveBench identify which shared model a prediction should use. See [the input and method reference](astra_refactor_bench_plan_v2/target_architecture.md) for the complete fields.
+**Grid predictions:** assign random probabilities to the cells of each raster, then pass their logarithms as grid scores.
 
-### Current limits
+```python
+from tqdm import tqdm # progress bar
 
-Saved models are for making predictions after training has finished. They cannot resume an interrupted training job. A method returns all predictions for one split at a time, and predictions describe a single movement horizon rather than a chain of future movements. Shared training and prediction use separate commands, as shown above. There is no automatic conversion of checkpoints or results from older versions.
+
+loader = study.step_raster_loader(TIMESCALE, layers=LAYERS, split=split, shuffle=False)
+chunks = defaultdict(list)
+
+with torch.no_grad():
+    for batch in tqdm(loader, desc="Batch"):
+        B, _, H, W = batch['env'].shape
+        probs = torch.randn(B, H * W).softmax(dim=-1).reshape(B, H, W)
+
+        chunks['point_id_start'].append(batch['point_id_start'])
+        chunks['scores'].append(probs.log())  # [B, H, W], log probabilities
+
+predictions = {key: torch.cat(values, dim=0) for key, values in chunks.items()}
+predictions.update(prediction_kind='grid', geometry=LOCAL_GEOMETRY)
+predictions['pixel_size_m'] = loader.dataset.pixel_size_m  # scalar, meters per cell
+
+per_step, metrics = study.evaluate(predictions, timescale=TIMESCALE, split=split)
+print(metrics)
+```
+
+`per_step` is a list of dictionaries containing `point_id_start`, `step_index`, `energy_score`, `accuracy`, and `calibration`. `metrics` is a dictionary with mean scores and total, scored, and excluded step counts. Energy scores are in meters.
+
+### Using baseline models
+
+Instantiate the baseline models from the benchmark (iSSF, deepSSF, and MoveFormer) as follows. Here we show a simple example of a forward pass on one batch for use in a PyTorch training loop. These examples use the training loaders created in the data-loading section.
+
+**iSSF** scores the candidates in a point-loader batch:
+
+```python
+from movebench.models.ssf import LinearStepSelect
+
+issf = LinearStepSelect(c_env=point_loader.dataset.c_env)
+batch = next(iter(point_loader))
+scores = issf(batch)                         # [B, P], candidate log weights
+```
+
+**deepSSF** uses a custom Dataset that wraps a raster dataset to add time and bearing inputs:
+
+```python
+from torch.utils.data import DataLoader
+
+from movebench.datasets.deepssf import DeepSSFDataset
+from movebench.models.deepssf import DeepSSF
+
+raster_data = raster_loader.dataset
+loader = DataLoader(DeepSSFDataset(raster_data.rasters), batch_size=32, shuffle=True)
+deepssf = DeepSSF(
+    env_channels=len(raster_data.band_ids), image_dim=raster_data.output_hw[0],
+    pixel_size_m=raster_data.pixel_size_m,
+)
+spatial, time, bearing, target = next(iter(loader))
+scores = deepssf((spatial, time, bearing)).sum(dim=-1)  # [B, H, W], grid log weights
+```
+
+**MoveFormer** uses sequences of observations. It also has additional dependencies; install them with `pip install 'movebench[moveformer]'`:
+
+```bash
+pip install 'movebench[moveformer]'
+```
+
+```python
+from movebench.datasets.moveformer import sequence_loader
+from movebench.models.moveformer import build_moveformer
+
+dataset = study.moveformer_dataset(
+    timescale=TIMESCALE, split='train', max_len=64, min_len=1,
+    subset_band_ids=point_loader.dataset.band_ids,
+)
+loader = sequence_loader(dataset, batch_size=8, shuffle=True, seed=0, num_workers=0)
+moveformer = build_moveformer(cov_dim=dataset.cov_dim, max_len=64)
+batch = next(iter(loader))
+scores, loss, metrics = moveformer(batch)     # scores [B, L, P]; L = sequence length
+```
+
+## Using MoveBench (CLI)
+
+Benchmarking can also be run through the command line interface. This is useful for launching and tracking a large number of experiments. Our benchmark runner will track experiment completion and only launch jobs that are still incomplete.
+
+Experiments are defined through Python configuration files containing a dictionary named `EXPERIMENT`. As an example, save the following as `baseline_experiment.py` to find and evaluate a correlated random walk and iSSF model on the same stork study and 12-hour forecast horizon:
+
+```python
+EXPERIMENT = {
+    'name': 'baseline_comparison',
+    'release': '1.0.0',
+    'studies': ['acacio_967b7813'],
+    'timescales': ['12h'],
+    'covariate_sets': ['lite'],
+    'methods': [
+        'baseline_randomwalk',   # CRW
+        'issf_linear',           # iSSF
+    ],
+}
+```
+
+For this study, `lite` selects the NDVI and DEM covariates downloaded above. Use `bench plan` to inspect runnable and blocked runs before launching:
+
+```bash
+# Inspect the number of runnable and blocked runs.
+movebench bench plan baseline_experiment.py
+```
+
+```bash
+# Train and evaluate the selected studies, timescales, covariates, and methods.
+movebench bench run baseline_experiment.py
+```
+
+```python
+# inspect results
+from movebench.bench.results import load_results
+
+results = load_results(experiment_module_path="baseline_experiment.py")
+
+results[
+    [
+        "method",
+        "split_key",
+        "energy_score",
+        "accuracy",
+        "calibration",
+        "n_steps_scored",
+    ]
+].sort_values(["split_key", "energy_score"])
+```
+
+Edit `studies`, `timescales`, `covariate_sets`, and `methods` in the experiment file to define a larger experiment. `--studies` also accepts `all` or individual study IDs, and `--methods` accepts multiple method names separated by spaces. Use `--data-root` if your downloads are in a different directory. Already-completed runs will be skipped and can be repeated by supplying `--rerun`.
+
+You can also [implement your own method](https://github.com/justinkay/movebench/blob/main/docs/implementing_methods.md) and use the benchmark runner to evaluate it across studies.
+
+## Advanced options
+
+- [Ingest your own study](https://github.com/justinkay/movebench/blob/main/docs/ingesting_studies.md)
+- [Implement your own benchmark method](https://github.com/justinkay/movebench/blob/main/docs/implementing_methods.md)
+- [Download environmental data with Google Earth Engine](https://github.com/justinkay/movebench/blob/main/docs/gee.md)
+- [Run jobs with Slurm](https://github.com/justinkay/movebench/blob/main/docs/slurm.md)
+- [Use deepSSF with WebDataset or GPU caching](https://github.com/justinkay/movebench/blob/main/docs/deepssf.md)
+- [Reproduce benchmarks and visualizations](https://github.com/justinkay/movebench/blob/main/docs/visualizations.md)
