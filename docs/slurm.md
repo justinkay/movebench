@@ -81,13 +81,13 @@ Add `--dry-run` to preview submission without launching jobs. Use
 submitting. The launcher waits for the submitted arrays to finish and reports
 their status. Logs are written under the configured `log_dir`.
 
-## Shared MoveFormer
+## MoveFormer
 
 Prepare the AlphaEarth point stores, install the MoveFormer extra, and select the
 training study set as described in the
 [reproduction guide](visualizations.md#shared-moveformer).
 
-Shared MoveFormer also needs two separate commands on Slurm. Submit training first:
+MoveFormer also needs two separate commands on Slurm because it trains on multiple studies at one time. Submit training first (this will launch one job):
 
 ```bash
 movebench slurm bench run experiments/moveformer_full_trainonly.py \
@@ -96,7 +96,7 @@ movebench slurm bench run experiments/moveformer_full_trainonly.py \
   --slurm-config slurm.yaml
 ```
 
-Wait for the training job to finish, then submit prediction:
+Wait for the training job to finish, then submit prediction, which will launch one prediction job per study:
 
 ```bash
 movebench slurm bench run experiments/main_results.py --methods moveformer_full_predictonly \

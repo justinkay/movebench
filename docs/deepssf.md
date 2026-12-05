@@ -3,13 +3,15 @@
 [Back to getting started](../README.md#advanced-options)
 
 The [getting-started guide](../README.md#using-baseline-models) demonstrates a
-forward pass with `DeepSSFDataset`. For benchmark training, deepSSF supports two
-data backends, selected by `deepssf_data` in the experiment dictionary:
+forward pass with `DeepSSFDataset`. 
+
+For benchmark training, this is very slow because the data loader must open many small files per batch. We include two two
+data backends for deepSSF that can be used to speed this up. Select which to usewith the `deepssf_data` entry in the experiment dictionary. The options are:
 
 | Setting | Data preparation | Covariates | Hardware |
 | --- | --- | --- | --- |
-| `"wds"` (default) | Pack normalized raster samples into WebDataset shards on disk | Any supported selection | Uses CUDA when available; can run on CPU |
-| `"gpu"` | Load source AlphaEarth tiles into GPU memory and sample grids during training | AlphaEarth only | Requires CUDA and enough GPU memory for the tiles and model |
+| `"wds"` (default) | WebDataset (WDS). This "packs" normalized raster samples into tar shards on disk, with many batches included in one tar file, reducing i/o | Any supported selection | Uses CUDA when available; can run on CPU |
+| `"gpu"` | Load source AlphaEarth tiles into GPU memory and sample grids directly on the GPU during training. In theory, this could also work for other tiled layers, but we only implemented it for AlphaEarth (PRs welcome!). | AlphaEarth only | Requires CUDA and enough GPU memory for the tiles and model |
 
 Both backends use the release's saved movement steps. The backend choice controls
 data loading; choosing `"wds"` still allows the model to train on a GPU.
@@ -29,7 +31,7 @@ movebench download rasters --release 1.0.0 \
 ```
 
 The point download supplies the training statistics used to normalize rasters.
-Pack all available splits with the matching layer configuration:
+Pack all available splits into WebDataset shards with the matching layer configuration:
 
 ```bash
 movebench pack --release 1.0.0 \

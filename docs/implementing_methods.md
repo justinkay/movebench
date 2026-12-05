@@ -205,11 +205,3 @@ for the complete fields. Shared trainers register `run_scope="shared"` and
 [reproduction guide](visualizations.md#shared-moveformer) shows the separate
 training and prediction commands.
 
-## Current limits
-
-The built-in checkpoint helpers restore completed models for prediction; they do
-not resume an interrupted training loop. A method returns all predictions for
-one split at a time, and predictions describe a single movement horizon rather
-than a chain of future movements. Shared training and prediction use separate
-commands. There is no automatic conversion of checkpoints or results from older
-versions.
