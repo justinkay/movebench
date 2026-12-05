@@ -25,7 +25,6 @@ import yaml
 from rasterio.io import MemoryFile
 from rasterio.transform import from_bounds
 
-from finalize_release import finalize_release
 from movebench import pack
 from movebench.bench import artifacts, config, planning, report, results, summary
 from movebench.cli.main import main
@@ -50,6 +49,7 @@ from movebench.layers.download_zip import _install_files, download_release
 from movebench.layers.io import LayerIO
 from movebench.study import Study
 from movebench.trajectories import IntervalGapCutoffs, IntervalStepSupport, read_prepared_steps, write_prepared_steps
+from scripts.finalize_release import finalize_release
 
 
 def zip_bytes(members):

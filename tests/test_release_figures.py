@@ -8,10 +8,10 @@ from unittest.mock import patch
 import pandas as pd
 import yaml
 
-import export_baseline_scores as exporter
 from movebench import paths
 from movebench.bench import results as bench_results
 from movebench.geometry import LOCAL_GEOMETRY
+from scripts import export_baseline_scores as exporter
 from visualizations import generate_final_two_row_latex_table as latex_table
 from visualizations import plot_covariate_ablation as covariate_plot
 from visualizations import plot_energy_scores_by_distance_group as energy_plot

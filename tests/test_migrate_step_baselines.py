@@ -6,10 +6,10 @@ from unittest.mock import patch
 
 import pandas as pd
 
-import export_baseline_scores
 import migrate_step_baselines as migration
 import test_step_baselines
 from movebench.bench import artifacts, planning, report, results, run, run_state
+from scripts import export_baseline_scores
 
 
 class MigrateStepBaselinesTest(unittest.TestCase):

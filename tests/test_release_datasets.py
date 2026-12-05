@@ -22,7 +22,7 @@ from movebench.models import deepssf, moveformer
 from movebench.models.baselines import RandomWalk
 from movebench.study import Study
 from movebench.trajectories import read_prepared_steps
-from stage_release import stage_release
+from scripts.stage_release import stage_release
 
 
 class ReleaseDatasetsTest(unittest.TestCase):

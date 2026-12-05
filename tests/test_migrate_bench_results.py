@@ -15,7 +15,7 @@ import migrate_bench_results as migration
 from movebench.bench import artifacts, config, planning, results, run_state
 from movebench.training import read_checkpoint
 from movebench.trajectories import INDIVIDUAL_COL, read_prepared_steps
-from stage_release import stage_release
+from scripts.stage_release import stage_release
 
 
 class MigrateBenchResultsTest(unittest.TestCase):

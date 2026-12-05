@@ -15,10 +15,10 @@ from unittest.mock import patch
 import numpy as np
 import yaml
 
-from finalize_release import finalize_release, main
 from movebench.features.points import _empty_shared_array
 from movebench.geometry import LOCAL_GEOMETRY
 from movebench.layers import REGISTRY
+from scripts.finalize_release import finalize_release, main
 
 
 class FinalizeReleaseTest(unittest.TestCase):

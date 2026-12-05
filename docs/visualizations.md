@@ -153,10 +153,10 @@ to inspect the runner's reports.
 ## Export baseline scores as a maintainer
 
 Maintainers can export the table after finalizing the data and completing the
-official runs:
+official runs. Run this command from the repository root:
 
 ```bash
-python export_baseline_scores.py --release 1.0.0 \
+python -m scripts.export_baseline_scores --release 1.0.0 \
   --data-root /path/to/data \
   --output /path/to/publication/1.0.0/baseline_scores.csv
 ```

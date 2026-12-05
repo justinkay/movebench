@@ -15,7 +15,7 @@ from movebench.layers.config import load_layers_config
 from movebench.release import load_release
 from movebench.study import Study
 from movebench.trajectories import read_prepared_steps
-from stage_release import main, stage_release
+from scripts.stage_release import main, stage_release
 
 
 class StageReleaseTest(unittest.TestCase):
