@@ -792,6 +792,21 @@ class MoveFormerFullMethodTest(unittest.TestCase):
 
 
 class MoveFormerTaxonAssetTest(unittest.TestCase):
+    def test_val_rendena_uses_roe_deer_embedding(self):
+        vector, metadata = moveformer_taxa.moveformer_taxon_for_study(
+            "cagnacci_eurodeer_val_rendena_capreolus_capreolus"
+        )
+        bondone, bondone_metadata = moveformer_taxa.moveformer_taxon_for_study(
+            "cagnacci_eurodeer_bondone_capreolus_capreolus"
+        )
+        np.testing.assert_array_equal(vector, bondone)
+        self.assertEqual(metadata, bondone_metadata)
+        self.assertEqual(metadata["species"], "Capreolus capreolus")
+        with self.assertRaises(KeyError):
+            moveformer_taxa.moveformer_taxon_for_study(
+                "cagnacci_eurodeer_val_rendena_cervus_elaphus"
+            )
+
     def test_safe_asset_loader_maps_studies_without_pickle(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
