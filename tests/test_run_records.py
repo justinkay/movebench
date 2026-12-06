@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,11 +7,14 @@ from unittest.mock import patch
 
 import pandas as pd
 
-from movebench.bench import report, results, run, run_state, summary
+from movebench import paths
+from movebench.bench import artifacts, report, results, run, run_state, summary
 
 
 class RunRecordsTest(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ))
+        os.environ.pop("MOVEBENCH_RESULTS_ROOT", None)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.enterContext(patch("movebench.paths.repo_root", return_value=Path(directory.name)))
@@ -39,6 +43,39 @@ class RunRecordsTest(unittest.TestCase):
                 "n_steps_scored": 10, "n_steps_excluded_out_of_support": 2,
             }))
         return payload
+
+    def test_existing_runs_reports_and_shared_checkpoints_follow_results_root(self):
+        payload = self.write_run("saved")
+        trainer = self.write_run("trainer", splits=())
+        trainer.update(evaluates=False, shared_training_signature="trained")
+        trainer_dir = run_state.run_dir("trainer")
+        (trainer_dir / "resolved_run.json").write_text(json.dumps(trainer))
+        (trainer_dir / "checkpoint_best.pt").touch()
+
+        selected = paths.repo_root() / "external-results"
+        (paths.repo_root() / "results").rename(selected)
+        os.environ["MOVEBENCH_RESULTS_ROOT"] = str(selected)
+
+        records = run_state.load_run_records(["saved", "trainer"])
+        self.assertEqual({key: record["status"] for key, record in records.items()}, {
+            "saved": "completed", "trainer": "completed",
+        })
+        frame = results.load_results("example", expanded_experiments=[{
+            "experiment": {"name": "example"}, "runs": [payload],
+        }])
+        self.assertEqual(frame["run_dir"].tolist(), [str(selected / "bench/runs/saved")])
+        self.assertEqual(frame["energy_score"].tolist(), [1.25])
+        summaries, missing = report._final_summaries("saved", ["test_temporal"])
+        self.assertEqual(missing, [])
+        self.assertEqual(summaries["test_temporal"]["energy_score"], 1.25)
+        self.assertEqual(report._report_root(), selected / "bench/report")
+
+        checkpoint = artifacts._resolve_shared_checkpoint({
+            "shared_checkpoint_run_key": "trainer", "shared_training_signature": "trained",
+        })
+        self.assertEqual(checkpoint["status"], "resolved")
+        self.assertEqual(checkpoint["shared_checkpoint_path"], selected / "bench/runs/trainer/checkpoint_best.pt")
+        self.assertFalse((paths.repo_root() / "results").exists())
 
     def test_status_and_failure_reasons_survive_the_record_shape_change(self):
         expected = {

@@ -40,7 +40,7 @@ COVARIATE_COLORS = {
 
 
 def _report_root() -> Path:
-    return paths.repo_root() / "results" / "bench" / "report"
+    return paths.results_root() / "bench" / "report"
 
 
 def _load_json(path: Path) -> dict[str, object]:
@@ -346,11 +346,7 @@ def write_covariate_comparison_plots(
 
 def _final_summary_path(run_key: str, split_key: str) -> Path:
     return (
-        paths.repo_root()
-        / "results"
-        / "bench"
-        / "runs"
-        / str(run_key)
+        bench_run_state.run_dir(run_key)
         / "final_metrics"
         / str(split_key)
         / "summary.json"

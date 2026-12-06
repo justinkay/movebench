@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import os
 
+from movebench import paths
 from movebench.cli import bench, download, extract, ingest, pack, slurm
 
 
@@ -22,6 +24,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if hasattr(args, "results_root"):
+        os.environ["MOVEBENCH_RESULTS_ROOT"] = str(
+            paths.results_root(args.results_root)
+        )
     return int(args.func(args))
 
 

@@ -389,6 +389,8 @@ results[
 
 Edit `studies`, `timescales`, `covariate_sets`, and `methods` in the experiment file to define a larger experiment. `--studies` also accepts `all` or individual study IDs, and `--methods` accepts multiple method names separated by spaces. Use `--data-root` if your downloads are in a different directory. Already-completed runs will be skipped and can be repeated by supplying `--rerun`.
 
+By default, benchmark results are stored in `results/` under the package root. Use `--results-root path/to/results/` or set `MOVEBENCH_RESULTS_ROOT` to select another directory.
+
 You can also [implement your own method](https://github.com/justinkay/movebench/blob/main/docs/implementing_methods.md) and use the benchmark runner to evaluate it across studies.
 
 ## Advanced options

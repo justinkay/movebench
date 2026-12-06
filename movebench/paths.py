@@ -19,6 +19,15 @@ def data_root(override: str | Path | None = None) -> Path:
     return Path(paths_config().get("data_root", "./data"))
 
 
+def results_root(override: str | Path | None = None) -> Path:
+    if override is None:
+        override = (
+            os.environ.get("MOVEBENCH_RESULTS_ROOT")
+            or repo_root() / "results"
+        )
+    return Path(override).expanduser().resolve()
+
+
 def studies_root(
     *, root: str | Path | None = None, release: str | None = None
 ) -> Path:

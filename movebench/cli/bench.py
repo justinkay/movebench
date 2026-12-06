@@ -25,6 +25,13 @@ def add_data_arguments(parser) -> None:
     )
 
 
+def add_results_arguments(parser) -> None:
+    parser.add_argument(
+        "--results-root",
+        help="Override the results directory containing bench/runs and bench/report.",
+    )
+
+
 def data_selection(args: argparse.Namespace) -> dict[str, object]:
     return {key: vars(args)[key] for key in ("release", "data_root") if key in vars(args)}
 
@@ -218,6 +225,7 @@ def register(subparsers) -> None:
 
     for target in (plan_parser, status_parser, report_parser, summary_parser):
         add_data_arguments(target)
+        add_results_arguments(target)
 
     run_parser = bench_subparsers.add_parser("run", help="Execute runnable benchmark runs")
     add_run_arguments(run_parser)
@@ -227,6 +235,7 @@ def register(subparsers) -> None:
 def add_run_arguments(parser) -> None:
     parser.add_argument("experiment_module")
     add_data_arguments(parser)
+    add_results_arguments(parser)
     parser.add_argument(
         "--studies",
         nargs="+",

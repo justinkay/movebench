@@ -12,7 +12,6 @@ from pathlib import Path
 import movebench.paths as paths
 
 _ACTIVE_RUN_FILENAME = "active_run.json"
-_RESULTS_ROOT = Path("results") / "bench" / "runs"
 
 
 class RunInterrupted(BaseException):
@@ -134,7 +133,7 @@ def _load_json(path: str | Path) -> dict[str, object]:
 
 
 def run_dir(run_key: str) -> Path:
-    return paths.repo_root() / _RESULTS_ROOT / str(run_key)
+    return paths.results_root() / "bench" / "runs" / str(run_key)
 
 
 def _active_run_path(run_dir: str | Path) -> Path:

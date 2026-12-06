@@ -9,8 +9,10 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import movebench.extract as extraction
+from movebench import paths
 from movebench.cli import bench, download, extract, pack
 from movebench.cli.main import build_parser, main
+from movebench.cli.slurm import bench as slurm_bench
 from movebench.cli.slurm import extract as slurm_extract
 from movebench.cli.slurm import pack as slurm_pack
 from movebench.cli.slurm import worker
@@ -216,6 +218,35 @@ class CliWorkflowTest(unittest.TestCase):
             ):
                 with self.subTest(command=command, flags=flags):
                     self.assertEqual(bench.data_selection(parser.parse_args([*command, *flags])), expected)
+
+    def test_benchmark_results_root_is_applied_before_dispatch(self):
+        for command, module, handler in (
+            (["bench", "plan", "experiment.py"], bench, "_command_plan"),
+            (["bench", "run", "experiment.py"], bench, "_command_run"),
+            (["bench", "status"], bench, "_command_status"),
+            (["bench", "summary"], bench, "_command_summary"),
+            (["bench", "report"], bench, "_command_report"),
+            (["slurm", "bench", "run", "experiment.py"], slurm_bench, "_run_launcher"),
+        ):
+            for environment, flags, expected in (
+                (None, [], paths.repo_root() / "results"),
+                ("from-env", [], Path.cwd() / "from-env"),
+                ("from-env", ["--results-root", "from-cli"], Path.cwd() / "from-cli"),
+                ("from-env", ["--results-root", "~/results"], Path.home() / "results"),
+            ):
+                with self.subTest(command=command, environment=environment, flags=flags):
+                    os.environ.pop("MOVEBENCH_RESULTS_ROOT", None)
+                    if environment is not None:
+                        os.environ["MOVEBENCH_RESULTS_ROOT"] = environment
+
+                    def dispatch(args):
+                        self.assertEqual(os.environ["MOVEBENCH_RESULTS_ROOT"], str(expected.resolve()))
+                        self.assertEqual(bench.bench_run_state.run_dir("saved"), expected.resolve() / "bench/runs/saved")
+                        self.assertEqual(bench.data_selection(args), {})
+                        return 0
+
+                    with patch.object(module, handler, side_effect=dispatch):
+                        self.assertEqual(main([*command, *flags]), 0)
 
     def test_array_worker_dispatches_argument_list_without_program_name(self):
         with tempfile.TemporaryDirectory() as tmp:
