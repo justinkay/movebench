@@ -1,4 +1,16 @@
-# MoveBench
+<img width="1920" height="1080" alt="movebench-map-loading-stats-poster" src="https://github.com/user-attachments/assets/e8a9f6bc-d9aa-4aa1-851d-8a4b0a548640" />
+
+<p align="center">
+  <a href="https://data.csail.mit.edu/movebench/">[Website]</a>
+  <a href="https://arxiv.org/abs/2609.15780">[Paper]</a>
+</p>
+
+<p align="center">
+  <strong>NeurIPS 2026 Evaluations &amp; Datasets Best Paper</strong>
+</p>
+
+
+# Getting started
 
 Follow this guide in the [getting-started notebook](https://github.com/justinkay/movebench/blob/main/notebooks/getting_started.ipynb).
 
